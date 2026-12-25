@@ -13,6 +13,47 @@ let stop = async () => {};
 const clean = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const digest = v => createHash('sha256').update(String(v)).digest();
 
+// Splits message text into labelled sections of one-line paragraphs; the view draws no line breaks or markdown.
+function toSections(text) {
+  const sections = [];
+  let cur = {label: 'Message', lines: []};
+
+  const push = () => {
+    if (cur.lines.length) sections.push(cur);
+  };
+
+  const clean = t =>
+    t
+      .replace(/\*\*(.+?)\*\*/g, '$1')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  for (const raw of String(text ?? '').split(/\r?\n/)) {
+    let line = raw.trim();
+    if (!line) continue;
+    const head =
+      line.match(/^#{1,6}\s+(.+)$/) ??
+      line.match(/^\*\*([^*]{1,60}?):?\*\*:?\s*(.*)$/);
+
+    if (head) {
+      push();
+      cur = {label: clean(head[1]).replace(/:$/, ''), lines: []};
+      line = head[2] ?? '';
+      if (!line) continue;
+    }
+
+    const bullet = line.match(/^(?:[-*\u2022]|\d+[.)])\s+(.*)$/);
+    const body = clean(bullet ? bullet[1] : line);
+    if (body) cur.lines.push(bullet ? `\u2022 ${body}` : body);
+  }
+
+  push();
+
+  return sections.length
+    ? sections
+    : [{label: 'Message', lines: ['(no text)']}];
+}
+
 export default {
   async onStart(ctx) {
     const messages = ctx.storage.get('messages') ?? [];
@@ -673,16 +714,45 @@ export default {
           const chosen =
             m.actions?.find(a => a.id === m.decision)?.label ?? m.decision;
 
-          elements[`${key}t`] = {
-            type: 'Text',
-            props: {text: `${m.text}${m.link ? `\n\n${m.link}` : ''}`},
-          };
+          const sections = toSections(
+            `${m.text}${m.link ? `\n\n${m.link}` : ''}`,
+          ).map((sec, i) => {
+            const lines = sec.lines.map((text, j) => {
+              elements[`${key}s${i}t${j}`] = {type: 'Text', props: {text}};
 
-          elements[`${key}s`] = {
-            type: 'Section',
-            props: {label: 'Message'},
-            children: [`${key}t`],
-          };
+              return `${key}s${i}t${j}`;
+            });
+
+            elements[`${key}s${i}`] = {
+              type: 'Section',
+              props: {label: sec.label},
+              children: lines,
+            };
+
+            return `${key}s${i}`;
+          });
+
+          // An archived row restores from its button; deleting sits inside the opened row.
+          if (!waiting && m.archived) {
+            elements[`${key}d`] = {
+              type: 'Button',
+              props: {label: 'Delete this message'},
+              on: {
+                press: {
+                  action: 'rpc',
+                  params: {method: 'delete', payload: {id: m.id}},
+                },
+              },
+            };
+
+            elements[`${key}ds`] = {
+              type: 'Section',
+              props: {label: 'Remove'},
+              children: [`${key}d`],
+            };
+
+            sections.push(`${key}ds`);
+          }
 
           elements[key] = {
             type: 'Row',
@@ -697,9 +767,9 @@ export default {
               ...(chosen && {value: chosen}),
               quiet: !waiting,
               open: waiting && open.length === 1,
-              button: waiting ? 'Review' : m.archived ? 'Delete' : 'Archive',
+              button: waiting ? 'Review' : m.archived ? 'Restore' : 'Archive',
             },
-            children: [`${key}s`],
+            children: sections,
             on: {
               press: {
                 action: 'rpc',
@@ -707,7 +777,7 @@ export default {
                   method: waiting
                     ? 'review'
                     : m.archived
-                      ? 'delete'
+                      ? 'unarchive'
                       : 'archive',
                   payload: {id: m.id},
                 },
@@ -740,6 +810,8 @@ export default {
 
         if (recent.length)
           button('archiveAll', 'Archive all closed messages', 'archive');
+        if (archived.length)
+          button('restoreAll', 'Restore all archived messages', 'unarchive');
         if (archived.length)
           button('clear', 'Delete all archived messages', 'clear');
 

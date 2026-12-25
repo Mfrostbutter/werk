@@ -1,4 +1,4 @@
-# Inbound messages (example mod, prototype)
+# Inbound messages for n8n Werk (prototype)
 
 A Werk mod that lets an outside system, such as an n8n workflow, post a message or an approval request to the person at the desktop, and get the answer back. No change to Werk itself.
 
@@ -11,7 +11,7 @@ A Werk mod that lets an outside system, such as an n8n workflow, post a message 
 - A request nobody answers closes as `expired` and the sender is told. Expired is never treated as approved.
 - Optionally hands each message to a named bot as well.
 - Gives the chat agent three tools: `list_inbox` and `read_message` (read-only) and `archive_message`. The agent cannot answer a request, and a delete it starts still needs the person's confirmation.
-- The Inbox page lists every message; open a row to read it. Closed messages can be archived, which moves them out of the main list. Every delete, by the person or by the agent, asks the person to confirm first. Closed messages are also removed automatically after the retention period (default 30 days). Requests still waiting are never archived or deleted.
+- The Inbox page lists every message; open a row to read it. Closed messages can be archived, which moves them out of the main list. An archived message can be restored to the main list, one at a time or all at once. Every delete, by the person or by the agent, asks the person to confirm first. Closed messages are also removed automatically after the retention period (default 30 days). Requests still waiting are never archived or deleted.
 
 ## Install
 
@@ -60,6 +60,6 @@ Runs the mod against a fake Werk context: 17 checks covering token, bad input, c
 
 ## Known gaps
 
-- System notifications use the `system` option on `ui.notify` added on this branch. On a Werk build without it the option is ignored and notices stay in-app.
+- System notifications need a small change to Werk: a `system` option on `ui.notify`, shown only when the window is not focused. It exists on a local fork branch (`fork/v0.1.103`, proven on Windows) and is not upstream. On stock Werk the option is ignored and notices stay in-app.
 - Plain HTTP. Fine on one machine; on a LAN the token travels in the clear.
 - Werk declares a `network` permission for mods but does not enforce it.

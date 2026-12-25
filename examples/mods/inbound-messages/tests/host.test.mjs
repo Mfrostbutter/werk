@@ -306,6 +306,31 @@ await test('agent tools list and read, and cannot answer', async () => {
   await answer(id, 'decline');
 });
 
+await test('long text is split into labelled sections and lines', async () => {
+  await post({
+    title: 'Report',
+    text: '**Verdict:** suspicious\n**Evidence:**\n- `stat` showed **both** files\n- no package owns them\n\n## Next steps\nAsk the owner.',
+  });
+
+  const el = (await ctx.page.render()).spec.elements;
+  const row = Object.values(el).find(
+    e => e.type === 'Row' && e.props.title === 'Report',
+  );
+
+  const secs = row.children.map(k => el[k]);
+  assert.deepEqual(
+    secs.map(s => s.props.label),
+    ['Verdict', 'Evidence', 'Next steps'],
+  );
+
+  assert.deepEqual(
+    secs[1].children.map(k => el[k].props.text),
+    ['\u2022 `stat` showed both files', '\u2022 no package owns them'],
+  );
+
+  assert.equal(el[secs[2].children[0]].props.text, 'Ask the owner.');
+});
+
 await test('archive is free, every delete asks, waiting requests are kept', async () => {
   const all = () => ctx.storage.get('messages');
   const {id: waiting} = await (
@@ -329,6 +354,32 @@ await test('archive is free, every delete asks, waiting requests are kept', asyn
       .run({include_archived: true})
       .messages.some(m => m.id === closed.id),
   );
+
+  const shown = Object.values((await ctx.page.render()).spec.elements);
+  assert.ok(
+    shown.some(
+      e =>
+        e.type === 'Row' &&
+        e.props.button === 'Restore' &&
+        e.on.press.params.method === 'unarchive',
+    ),
+  );
+
+  assert.ok(
+    shown.some(
+      e => e.type === 'Button' && e.props.label === 'Delete this message',
+    ),
+  );
+
+  assert.equal((await rpc.get('unarchive')({id: closed.id})).restored, 1);
+  assert.ok(
+    tools
+      .get('list_inbox')
+      .run({})
+      .messages.some(m => m.id === closed.id),
+  );
+
+  assert.equal(tools.get('archive_message').run({id: closed.id}).changed, 1);
 
   confirms = 0;
   confirmAnswer = false;

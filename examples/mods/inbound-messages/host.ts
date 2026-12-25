@@ -456,23 +456,70 @@ export default {
       return choice ? decide(m.id, choice) : {ok: false, error: 'left open'};
     });
 
-    ctx.rpc.handle('delete', async payload => ({
-      ok: true,
-      deleted: remove(m => m.id !== payload?.id),
-    }));
+    // Archiving is free; every delete asks the person first.
+    const archive = (ids, archived) => {
+      let changed = 0;
 
-    ctx.rpc.handle('clear', async () => {
-      const closed = messages.filter(m => m.status !== 'pending').length;
-      if (!closed) return {ok: true, deleted: 0};
+      for (const m of messages) {
+        if (
+          m.status !== 'pending' &&
+          (!ids || ids.includes(m.id)) &&
+          Boolean(m.archived) !== archived
+        ) {
+          m.archived = archived;
+          changed++;
+        }
+      }
+
+      if (changed) {
+        save();
+        refresh();
+      }
+
+      return changed;
+    };
+
+    const confirmDelete = async doomed => {
+      if (!doomed.length) return 0;
       const yes = await ctx.ui.confirm({
-        title: `Delete ${closed} message${closed === 1 ? '' : 's'}?`,
-        message: 'Requests still waiting for an answer are kept.',
+        title:
+          doomed.length === 1
+            ? `Delete "${doomed[0].title.slice(0, 80)}"?`
+            : `Delete ${doomed.length} messages?`,
+        message:
+          'This cannot be undone. Requests still waiting for an answer are kept.',
         confirmLabel: 'Delete',
         destructive: true,
       });
 
-      return {ok: true, deleted: yes ? remove(() => false) : 0};
-    });
+      const ids = new Set(doomed.map(m => m.id));
+
+      return yes ? remove(m => !ids.has(m.id)) : 0;
+    };
+
+    ctx.rpc.handle('archive', async payload => ({
+      ok: true,
+      archived: archive(payload?.id ? [payload.id] : null, true),
+    }));
+
+    ctx.rpc.handle('unarchive', async payload => ({
+      ok: true,
+      restored: archive(payload?.id ? [payload.id] : null, false),
+    }));
+
+    ctx.rpc.handle('delete', async payload => ({
+      ok: true,
+      deleted: await confirmDelete(
+        messages.filter(m => m.id === payload?.id && m.status !== 'pending'),
+      ),
+    }));
+
+    ctx.rpc.handle('clear', async () => ({
+      ok: true,
+      deleted: await confirmDelete(
+        messages.filter(m => m.archived && m.status !== 'pending'),
+      ),
+    }));
 
     ctx.rpc.handle('open', async () => ctx.ui.openRailPage('inbox'));
     ctx.rpc.handle('list', async () =>
@@ -493,6 +540,7 @@ export default {
       received_at: m.received_at,
       status: m.status,
       decision: m.decision ?? null,
+      archived: Boolean(m.archived),
     });
 
     const offList = ctx.tools.register({
@@ -512,6 +560,10 @@ export default {
             type: 'string',
             description: 'Only this channel, for example urgent or review.',
           },
+          include_archived: {
+            type: 'boolean',
+            description: 'Also return archived messages. Default false.',
+          },
           limit: {
             type: 'number',
             description: 'How many to return, at most 50. Default 20.',
@@ -522,6 +574,7 @@ export default {
       run: input => {
         const limit = Math.min(Math.max(Number(input.limit) || 20, 1), 50);
         const found = messages
+          .filter(m => input.include_archived === true || !m.archived)
           .filter(
             m =>
               (!input.status || m.status === input.status) &&
@@ -564,6 +617,26 @@ export default {
       },
     });
 
+    const offArchive = ctx.tools.register({
+      name: 'archive_message',
+      description:
+        'Moves one closed inbox message to the archive, or back out of it. It cannot archive a request that is still waiting, and it cannot delete: deleting always asks the person.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          id: {type: 'string', description: 'Message id from list_inbox.'},
+          restore: {
+            type: 'boolean',
+            description: 'True to move it back to the inbox.',
+          },
+        },
+        required: ['id'],
+      },
+      run: input => ({
+        changed: archive([String(input.id ?? '')], input.restore !== true),
+      }),
+    });
+
     ctx.ui.registerRailPage({
       id: 'inbox',
       title: 'Inbox',
@@ -574,7 +647,12 @@ export default {
         );
 
         const recent = messages
-          .filter(m => m.status !== 'pending')
+          .filter(m => m.status !== 'pending' && !m.archived)
+          .slice(-30)
+          .reverse();
+
+        const archived = messages
+          .filter(m => m.status !== 'pending' && m.archived)
           .slice(-30)
           .reverse();
 
@@ -619,14 +697,18 @@ export default {
               ...(chosen && {value: chosen}),
               quiet: !waiting,
               open: waiting && open.length === 1,
-              button: waiting ? 'Review' : 'Delete',
+              button: waiting ? 'Review' : m.archived ? 'Delete' : 'Archive',
             },
             children: [`${key}s`],
             on: {
               press: {
                 action: 'rpc',
                 params: {
-                  method: waiting ? 'review' : 'delete',
+                  method: waiting
+                    ? 'review'
+                    : m.archived
+                      ? 'delete'
+                      : 'archive',
                   payload: {id: m.id},
                 },
               },
@@ -641,17 +723,25 @@ export default {
         group('gr', 'Recent', recent.length);
         recent.forEach((m, i) => row(m, `r${i}`));
 
-        if (recent.length) {
-          elements.clear = {
+        if (archived.length) {
+          group('ga', 'Archived', archived.length);
+          archived.forEach((m, i) => row(m, `a${i}`));
+        }
+
+        const button = (key, label, method) => {
+          elements[key] = {
             type: 'Button',
-            props: {label: 'Delete all closed messages'},
-            on: {
-              press: {action: 'rpc', params: {method: 'clear', payload: {}}},
-            },
+            props: {label},
+            on: {press: {action: 'rpc', params: {method, payload: {}}}},
           };
 
-          elements.root.children.push('clear');
-        }
+          elements.root.children.push(key);
+        };
+
+        if (recent.length)
+          button('archiveAll', 'Archive all closed messages', 'archive');
+        if (archived.length)
+          button('clear', 'Delete all archived messages', 'clear');
 
         return {title: 'Inbox', icon: 'inbox', spec: {root: 'root', elements}};
       },
@@ -674,6 +764,7 @@ export default {
       off();
       offList();
       offRead();
+      offArchive();
       clearInterval(sweep);
       for (const t of timers.values()) clearTimeout(t);
       for (const list of waiters.values()) for (const done of list) done();

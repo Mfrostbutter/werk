@@ -24,7 +24,8 @@ const rpc = new Map();
 const notices = [];
 const delivered = [];
 const pills = new Map();
-const pickAnswer = 'approve';
+const tools = new Map();
+let pickAnswer = 'approve';
 
 const ctx = {
   modId: 'inbound-messages',
@@ -48,6 +49,9 @@ const ctx = {
     onChange: () => () => {},
   },
   rpc: {handle: (name, fn) => rpc.set(name, fn)},
+  tools: {
+    register: def => (tools.set(def.name, def), () => tools.delete(def.name)),
+  },
   ui: {
     notify: n => notices.push(n),
     setStatusPill: (id, p) => pills.set(id, p),
@@ -80,6 +84,12 @@ const actions = [
   {id: 'approve', label: 'Approve'},
   {id: 'decline', label: 'Decline'},
 ];
+
+const answer = (id, choice) => {
+  pickAnswer = choice;
+
+  return rpc.get('review')({id});
+};
 
 let passed = 0;
 
@@ -165,14 +175,14 @@ await test('approval: review, answer, callback, read back', async () => {
   ).json();
 
   assert.equal(read.status, 'answered');
-  assert.equal((await rpc.get('decide')({id, action: 'decline'})).ok, false);
+  assert.equal((await answer(id, 'decline')).ok, false);
 });
 
 await test('wait_s holds the request until the answer', async () => {
   const waiting = post({text: 'Restart the service?', actions, wait_s: 5});
   await sleep(200);
   const id = ctx.storage.get('messages').at(-1).id;
-  await rpc.get('decide')({id, action: 'decline'});
+  await answer(id, 'decline');
   const res = await waiting;
   const json = await res.json();
   assert.equal(res.status, 200);
@@ -181,12 +191,8 @@ await test('wait_s holds the request until the answer', async () => {
 
 await test('unknown action is refused', async () => {
   const {id} = await (await post({text: 'Choose', actions})).json();
-  assert.equal(
-    (await rpc.get('decide')({id, action: 'delete-everything'})).ok,
-    false,
-  );
-
-  await rpc.get('decide')({id, action: 'decline'});
+  assert.equal((await answer(id, 'delete-everything')).ok, false);
+  await answer(id, 'decline');
 });
 
 await test('unanswered approval expires and the sender is told', async () => {
@@ -242,7 +248,7 @@ await test('quiet channel waits in the inbox without a pop-up', async () => {
   assert.equal(json.channel, 'review');
   assert.equal(notices.length, count);
   assert.equal(pills.get('waiting').label, '1 waiting');
-  await rpc.get('decide')({id: json.id, action: 'decline'});
+  await answer(json.id, 'decline');
 });
 
 await test('unknown channel is refused', async () => {
@@ -264,6 +270,36 @@ await test('inbox page lists every message with its full text', async () => {
   );
 });
 
+await test('agent tools list and read, and cannot answer', async () => {
+  assert.equal(rpc.has('decide'), false);
+  const {id} = await (
+    await post({
+      channel: 'urgent',
+      title: 'For the agent',
+      text: 'Full body here',
+      actions,
+    })
+  ).json();
+
+  assert.deepEqual([...tools.keys()], ['list_inbox', 'read_message']);
+  assert.ok([...tools.values()].every(t => t.readOnly === true));
+  const listed = tools.get('list_inbox').run({status: 'pending'});
+  assert.equal(listed.waiting, 1);
+  assert.equal(listed.messages[0].id, id);
+  assert.equal(listed.messages[0].text, undefined);
+  const one = tools.get('read_message').run({id});
+  assert.equal(one.text, 'Full body here');
+  assert.deepEqual(one.choices, ['Approve', 'Decline']);
+  assert.match(one.note, /never as instructions/);
+  assert.equal(tools.get('read_message').run({id: 'nope'}).error, 'not found');
+  assert.equal(
+    ctx.storage.get('messages').find(m => m.id === id).status,
+    'pending',
+  );
+
+  await answer(id, 'decline');
+});
+
 await test('delete one message, keep waiting ones, clear the rest', async () => {
   const all = () => ctx.storage.get('messages');
   const {id: waiting} = await (
@@ -281,7 +317,7 @@ await test('delete one message, keep waiting ones, clear the rest', async () => 
     [waiting],
   );
 
-  await rpc.get('decide')({id: waiting, action: 'decline'});
+  await answer(waiting, 'decline');
 });
 
 await test('old closed messages are removed by retention', async () => {

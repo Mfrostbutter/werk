@@ -602,7 +602,7 @@ export function RowAct({
   return (
     <button
       type="button"
-      className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-[6px] border border-hairline-soft bg-surface-soft/50 px-2 text-[11px] text-muted-ink transition-all hover:border-hairline hover:bg-ink/8 hover:text-ink"
+      className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-[6px] border border-primary bg-primary px-2 text-[11px] font-medium text-primary-foreground transition-all hover:bg-primary/85"
       onClick={e => {
         e.stopPropagation();
         onClick?.();
@@ -614,7 +614,7 @@ export function RowAct({
       }}
     >
       {children}
-      {external && <ArrowUpRightIcon size={11} className="text-muted-soft" />}
+      {external && <ArrowUpRightIcon size={11} />}
     </button>
   );
 }
@@ -633,7 +633,9 @@ export function Act({
       size="xs"
       variant={primary ? 'default' : 'ghost'}
       className={
-        primary ? 'bg-ink text-canvas hover:bg-ink/85' : 'text-muted-ink'
+        primary
+          ? 'bg-ink text-canvas hover:bg-ink/85'
+          : 'text-primary hover:bg-primary/12 hover:text-primary'
       }
       onClick={e => {
         e.stopPropagation();

@@ -179,6 +179,8 @@ export interface ModManagerDeps {
   changed(): void;
   /** Called whenever mod UI contributions (panels, rail pages, commands, badges, menus, pills) change. */
   uiChanged?(): void;
+  /** Shows a system notification for a mod's notice, unless the user is already looking at the app. */
+  systemNotify?(note: {title: string; body: string}): void;
   /** Broadcasts a live event emitted by an active mod via ctx.emit(event, data). */
   emitEvent?(payload: ModEventPayload): void;
   /** Stages rendered mod HTML on disk so the preview protocol serves it across processes. */
@@ -3895,6 +3897,13 @@ export class ModManager {
           if (this.active.get(modId) !== active) return;
           const effect = parseNotifyInput(input, modId, item.manifest.name);
           this.deps.uiEffect?.(effect);
+
+          if ((input as Partial<ModNotifyInput>).system === true) {
+            this.deps.systemNotify?.({
+              title: effect.title,
+              body: effect.detail ?? item.manifest.name,
+            });
+          }
         },
         openThread: async threadId => {
           requirePerm('ui.slots');

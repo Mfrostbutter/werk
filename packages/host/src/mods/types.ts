@@ -87,6 +87,8 @@ export interface ModNotifyInput {
   tone?: ModNotifyTone;
   durationMs?: number;
   action?: {label: string; rpcMethod: string; rpcPayload?: unknown};
+  /** Also shows a system notification when the app's window isn't focused, so the notice is seen from another app. */
+  system?: boolean;
 }
 
 export interface ModOpenFileOptions {

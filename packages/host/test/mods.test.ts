@@ -3204,12 +3204,16 @@ test('agent tools and extendThreadPrompt: permissions, catalog namespace, approv
 
 test('ctx.ui navigation, notifications, and interactive prompts (confirm, pick, prompt)', async () => {
   const effects: unknown[] = [];
+  const systemNotes: Array<{title: string; body: string}> = [];
   const prompts: Array<{requestId: string; kind: string; title: string}> = [];
 
   const h = await createHarness([], {
     hasThread: id => id === 'thread-existing',
     uiEffect: effect => {
       effects.push(effect);
+    },
+    systemNotify: note => {
+      systemNotes.push(note);
     },
     promptRequest: req => {
       prompts.push({
@@ -3257,6 +3261,11 @@ test('ctx.ui navigation, notifications, and interactive prompts (confirm, pick, 
           detail: 'All systems nominal',
           tone: 'done',
           action: {label: 'Open', rpcMethod: 'openOverview'},
+        });
+
+        ctx.rpc.handle('alert', async () => {
+          ctx.ui.notify({title: 'Disk almost full', detail: '91% used', system: true});
+          ctx.ui.notify({title: 'No detail', system: true});
         });
 
         ctx.rpc.handle('openOverview', async () => {
@@ -3309,6 +3318,9 @@ test('ctx.ui navigation, notifications, and interactive prompts (confirm, pick, 
     tone: 'done',
     action: {label: 'Open', rpcMethod: 'openOverview'},
   });
+
+  // A plain notice raises no system notification
+  assert.deepEqual(systemNotes, []);
 
   // Navigation works during RPC handling
   assert.equal(
@@ -3386,6 +3398,13 @@ test('ctx.ui navigation, notifications, and interactive prompts (confirm, pick, 
     env: 'staging',
     note: 'Shipped!',
   });
+
+  // `system: true` also asks for a system notification, falling back to the mod's name for the body
+  await h.manager.callRpc('navigator', 'alert', undefined);
+  assert.deepEqual(systemNotes, [
+    {title: 'Disk almost full', body: '91% used'},
+    {title: 'No detail', body: 'Navigator'},
+  ]);
 
   await h.manager.stop();
 });

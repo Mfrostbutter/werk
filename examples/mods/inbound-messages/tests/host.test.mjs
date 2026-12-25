@@ -26,6 +26,8 @@ const delivered = [];
 const pills = new Map();
 const tools = new Map();
 let pickAnswer = 'approve';
+let confirmAnswer = true;
+let confirms = 0;
 
 const ctx = {
   modId: 'inbound-messages',
@@ -59,7 +61,7 @@ const ctx = {
     registerRailPage: p => (ctx.page = p),
     openRailPage: () => {},
     pick: async () => pickAnswer,
-    confirm: async () => true,
+    confirm: async () => (confirms++, confirmAnswer),
   },
   bots: {
     all: () => [{name: 'IT ops', threadId: 't1'}],
@@ -281,8 +283,12 @@ await test('agent tools list and read, and cannot answer', async () => {
     })
   ).json();
 
-  assert.deepEqual([...tools.keys()], ['list_inbox', 'read_message']);
-  assert.ok([...tools.values()].every(t => t.readOnly === true));
+  assert.deepEqual(
+    [...tools.keys()],
+    ['list_inbox', 'read_message', 'archive_message'],
+  );
+
+  assert.equal(tools.get('archive_message').run({id}).changed, 0);
   const listed = tools.get('list_inbox').run({status: 'pending'});
   assert.equal(listed.waiting, 1);
   assert.equal(listed.messages[0].id, id);
@@ -300,7 +306,7 @@ await test('agent tools list and read, and cannot answer', async () => {
   await answer(id, 'decline');
 });
 
-await test('delete one message, keep waiting ones, clear the rest', async () => {
+await test('archive is free, every delete asks, waiting requests are kept', async () => {
   const all = () => ctx.storage.get('messages');
   const {id: waiting} = await (
     await post({text: 'Still waiting', actions})
@@ -308,10 +314,41 @@ await test('delete one message, keep waiting ones, clear the rest', async () => 
 
   const closed = all().find(m => m.status !== 'pending');
   const before = all().length;
+
+  assert.equal(tools.get('archive_message').run({id: closed.id}).changed, 1);
+  assert.ok(
+    !tools
+      .get('list_inbox')
+      .run({})
+      .messages.some(m => m.id === closed.id),
+  );
+
+  assert.ok(
+    tools
+      .get('list_inbox')
+      .run({include_archived: true})
+      .messages.some(m => m.id === closed.id),
+  );
+
+  confirms = 0;
+  confirmAnswer = false;
+  assert.equal((await rpc.get('delete')({id: closed.id})).deleted, 0);
+  assert.equal(confirms, 1);
+  assert.equal(all().length, before);
+  confirmAnswer = true;
   assert.equal((await rpc.get('delete')({id: closed.id})).deleted, 1);
-  assert.equal(all().length, before - 1);
+  assert.equal(confirms, 2);
   assert.equal((await rpc.get('delete')({id: waiting})).deleted, 0);
+
+  await rpc.get('archive')({});
+  assert.ok(
+    all()
+      .filter(m => m.id !== waiting)
+      .every(m => m.archived),
+  );
+
   await rpc.get('clear')();
+  assert.equal(confirms, 3);
   assert.deepEqual(
     all().map(m => m.id),
     [waiting],

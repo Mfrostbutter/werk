@@ -184,6 +184,9 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
     emitEvent: payload => ctx.events.push('modEvent', payload),
     emitTrigger: event => ctx.modEvents.emit(event),
     uiEffect: effect => ctx.events.push('modUiEffect', effect),
+    systemNotify: note => {
+      if (!ctx.focused) ctx.env.desktop?.notify?.(note);
+    },
     promptRequest: request => ctx.events.push('modPromptRequest', request),
     hasThread: threadId => Boolean(ctx.store.thread(threadId)),
     stageHtml: (html, opts) => ctx.previewStage.page(html, opts),

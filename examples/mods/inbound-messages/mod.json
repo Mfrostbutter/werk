@@ -5,7 +5,13 @@
   "icon": "inbox",
   "group": "Workspace",
   "host": "host.ts",
-  "permissions": ["ui.slots", "network", "bots.read", "threads.deliver"],
+  "permissions": [
+    "ui.slots",
+    "network",
+    "bots.read",
+    "threads.deliver",
+    "agent.tools"
+  ],
   "secrets": [
     {
       "key": "INBOUND_TOKEN",

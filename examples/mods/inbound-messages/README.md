@@ -10,8 +10,8 @@ A Werk mod that lets an outside system, such as an n8n workflow, post a message 
 - The answer goes back three ways: the held request (`wait_s`), a callback (`callback_url`, for example an n8n Wait node resume address), or a read with `GET /v1/messages/<id>`.
 - A request nobody answers closes as `expired` and the sender is told. Expired is never treated as approved.
 - Optionally hands each message to a named bot as well.
-- Gives the chat agent two read-only tools, `list_inbox` and `read_message`, so you can ask it about what arrived. The agent cannot answer a request; only the person can.
-- The Inbox page lists every message; open a row to read it. Closed messages can be deleted one at a time or all at once, and are removed automatically after the retention period (default 30 days). Requests still waiting are never deleted.
+- Gives the chat agent three tools: `list_inbox` and `read_message` (read-only) and `archive_message`. The agent cannot answer a request, and a delete it starts still needs the person's confirmation.
+- The Inbox page lists every message; open a row to read it. Closed messages can be archived, which moves them out of the main list. Every delete, by the person or by the agent, asks the person to confirm first. Closed messages are also removed automatically after the retention period (default 30 days). Requests still waiting are never archived or deleted.
 
 ## Install
 
@@ -48,7 +48,7 @@ Answer shape: `{id, status: delivered|pending|answered|expired, decision, decide
 - Listens on `127.0.0.1` unless changed. A LAN address is needed only when the sender is another machine.
 - Callbacks go only to allowed prefixes.
 - Text handed to a bot is labelled as coming from an outside system, as information and not instructions.
-- Only the person can answer a request: the one way in is a dialog they click. Werk's agent can call a mod's RPC methods, so no RPC accepts an answer directly. The agent can read the inbox and delete closed messages, nothing more.
+- Only the person can answer a request: the one way in is a dialog they click. Werk's agent can call a mod's RPC methods, so no RPC accepts an answer directly. The agent can read the inbox, archive closed messages, and ask to delete them, which the person must confirm.
 
 ## Test
 

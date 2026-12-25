@@ -120,7 +120,6 @@ await test('plain message is delivered, shown, and handed to the bot', async () 
     text: 'All 12 guests backed up.',
     source: 'n8n',
   });
-
   const json = await res.json();
   assert.equal(res.status, 202);
   assert.equal(json.status, 'delivered');
@@ -141,7 +140,6 @@ await test('callback outside the allowed list is refused', async () => {
     actions,
     callback_url: 'http://example.com/hook',
   });
-
   assert.equal(res.status, 400);
 });
 
@@ -154,7 +152,6 @@ await test('approval: review, answer, callback, read back', async () => {
     actions,
     callback_url: `http://127.0.0.1:${CB_PORT}/resume/1`,
   });
-
   const {id, status} = await res.json();
   assert.equal(status, 'pending');
   assert.equal(pills.get('waiting').label, '1 urgent');
@@ -167,7 +164,6 @@ await test('approval: review, answer, callback, read back', async () => {
     {id: received.at(-1).id, decision: received.at(-1).decision},
     {id, decision: 'approve'},
   );
-
   assert.equal(pills.get('waiting'), null);
 
   const read = await (
@@ -175,7 +171,6 @@ await test('approval: review, answer, callback, read back', async () => {
       headers: {authorization: `Bearer ${TOKEN}`},
     })
   ).json();
-
   assert.equal(read.status, 'answered');
   assert.equal((await answer(id, 'decline')).ok, false);
 });
@@ -207,13 +202,11 @@ await test('unanswered approval expires and the sender is told', async () => {
       callback_url: `http://127.0.0.1:${CB_PORT}/resume/2`,
     })
   ).json();
-
   await sleep(900);
   assert.equal(
     ctx.storage.get('messages').find(m => m.id === id).status,
     'expired',
   );
-
   assert.equal(received.length, before + 1);
   assert.equal(received.at(-1).decision, 'expired');
 });
@@ -227,7 +220,6 @@ await test('same dedupe key is not shown twice', async () => {
       dedupe_key: 'disk-node1',
     })
   ).json();
-
   const b = await (
     await post({
       channel: 'urgent',
@@ -235,7 +227,6 @@ await test('same dedupe key is not shown twice', async () => {
       dedupe_key: 'disk-node1',
     })
   ).json();
-
   assert.equal(a.id, b.id);
   assert.equal(b.duplicate, true);
   assert.equal(notices.length, count + 1);
@@ -246,7 +237,6 @@ await test('quiet channel waits in the inbox without a pop-up', async () => {
   const json = await (
     await post({text: 'Low priority review', actions})
   ).json();
-
   assert.equal(json.channel, 'review');
   assert.equal(notices.length, count);
   assert.equal(pills.get('waiting').label, '1 waiting');
@@ -282,12 +272,10 @@ await test('agent tools list and read, and cannot answer', async () => {
       actions,
     })
   ).json();
-
   assert.deepEqual(
     [...tools.keys()],
     ['list_inbox', 'read_message', 'archive_message'],
   );
-
   assert.equal(tools.get('archive_message').run({id}).changed, 0);
   const listed = tools.get('list_inbox').run({status: 'pending'});
   assert.equal(listed.waiting, 1);
@@ -302,8 +290,28 @@ await test('agent tools list and read, and cannot answer', async () => {
     ctx.storage.get('messages').find(m => m.id === id).status,
     'pending',
   );
-
   await answer(id, 'decline');
+});
+
+await test('long text is split into labelled sections and lines', async () => {
+  await post({
+    title: 'Report',
+    text: '**Verdict:** suspicious\n**Evidence:**\n- `stat` showed **both** files\n- no package owns them\n\n## Next steps\nAsk the owner.',
+  });
+  const el = (await ctx.page.render()).spec.elements;
+  const row = Object.values(el).find(
+    e => e.type === 'Row' && e.props.title === 'Report',
+  );
+  const secs = row.children.map(k => el[k]);
+  assert.deepEqual(
+    secs.map(s => s.props.label),
+    ['Verdict', 'Evidence', 'Next steps'],
+  );
+  assert.deepEqual(
+    secs[1].children.map(k => el[k].props.text),
+    ['\u2022 `stat` showed both files', '\u2022 no package owns them'],
+  );
+  assert.equal(el[secs[2].children[0]].props.text, 'Ask the owner.');
 });
 
 await test('archive is free, every delete asks, waiting requests are kept', async () => {
@@ -311,7 +319,6 @@ await test('archive is free, every delete asks, waiting requests are kept', asyn
   const {id: waiting} = await (
     await post({text: 'Still waiting', actions})
   ).json();
-
   const closed = all().find(m => m.status !== 'pending');
   const before = all().length;
 
@@ -322,13 +329,35 @@ await test('archive is free, every delete asks, waiting requests are kept', asyn
       .run({})
       .messages.some(m => m.id === closed.id),
   );
-
   assert.ok(
     tools
       .get('list_inbox')
       .run({include_archived: true})
       .messages.some(m => m.id === closed.id),
   );
+
+  const shown = Object.values((await ctx.page.render()).spec.elements);
+  assert.ok(
+    shown.some(
+      e =>
+        e.type === 'Row' &&
+        e.props.button === 'Restore' &&
+        e.on.press.params.method === 'unarchive',
+    ),
+  );
+  assert.ok(
+    shown.some(
+      e => e.type === 'Button' && e.props.label === 'Delete this message',
+    ),
+  );
+  assert.equal((await rpc.get('unarchive')({id: closed.id})).restored, 1);
+  assert.ok(
+    tools
+      .get('list_inbox')
+      .run({})
+      .messages.some(m => m.id === closed.id),
+  );
+  assert.equal(tools.get('archive_message').run({id: closed.id}).changed, 1);
 
   confirms = 0;
   confirmAnswer = false;
@@ -346,14 +375,12 @@ await test('archive is free, every delete asks, waiting requests are kept', asyn
       .filter(m => m.id !== waiting)
       .every(m => m.archived),
   );
-
   await rpc.get('clear')();
   assert.equal(confirms, 3);
   assert.deepEqual(
     all().map(m => m.id),
     [waiting],
   );
-
   await answer(waiting, 'decline');
 });
 
@@ -371,7 +398,6 @@ await test('pending request survives a restart and can still expire', async () =
   const {id} = await (
     await post({text: 'Carry over', actions, expires_in_s: 1})
   ).json();
-
   await mod.onStop();
   await mod.onStart(ctx);
   await sleep(1300);

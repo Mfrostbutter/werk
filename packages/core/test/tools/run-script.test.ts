@@ -4949,3 +4949,42 @@ test('run_script fs.list and fs.search accept null dir and emit meta.hint on 2+ 
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('run_script gives the namespace refusal for a tool it left out', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const ns: ToolNamespace = {
+    ...makeNamespace(() => {}),
+    refusal: tool => (tool === 'purge_item' ? 'Not allowed here.' : undefined),
+  };
+
+  const tool = runScriptTool({namespaces: [ns]});
+  const ctx = {
+    sandbox,
+    signal: new AbortController().signal,
+    onOutput: () => {},
+    authorizeTool: async () => ({}),
+  };
+
+  try {
+    const run = (name: string) =>
+      tool.run(
+        {
+          title: 'left-out tool',
+          code: `return await demo.${name}({id: 'a'}).catch(e => e.message)`,
+        },
+        ctx,
+      );
+
+    const refused = await run('purge_item');
+    assert.equal(refused.ok, true, refused.output);
+    assert.equal(JSON.parse(refused.output).result, 'Not allowed here.');
+
+    const unknown = await run('other_item');
+    assert.match(
+      JSON.parse(unknown.output).result,
+      /Unknown tool "other_item"/,
+    );
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});

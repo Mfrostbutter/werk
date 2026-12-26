@@ -150,7 +150,8 @@ function StartingPoints({
   /** The project has threads, even if none are listed. */
   hasThreads: boolean;
   onOpenThread: (threadId: string) => void;
-  onOpenMcpSettings: () => void;
+  /** Absent leaves the tools list out. */
+  onOpenMcpSettings?: () => void;
 }) {
   if (threads.length > 0)
     return (
@@ -169,7 +170,7 @@ function StartingPoints({
       </ListSection>
     );
 
-  if (hasThreads) return null;
+  if (hasThreads || !onOpenMcpSettings) return null;
 
   return <Tools onOpenMcpSettings={onOpenMcpSettings} />;
 }
@@ -700,7 +701,10 @@ export function NewThread({
   groupId,
   onPlace,
   onNewWorktree,
+  plain = false,
 }: {
+  /** An operator profile: no workspace or place is named or offered, and no tools list. */
+  plain?: boolean;
   project: Workspace;
   /** The workspace's project the thread is started in with no worktree: named in place of the place picker. */
   groupName?: string;
@@ -748,36 +752,43 @@ export function NewThread({
         <Mascot size={88} />
         <div className="flex flex-col items-center gap-1.5">
           <h1 className="text-[20px] leading-tight font-normal text-ink">
-            What would you like to do in{' '}
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                className="cursor-pointer underline decoration-muted-soft decoration-dotted underline-offset-4 outline-none hover:decoration-ink"
-                title="Choose a workspace"
-              >
-                {project.name}
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="center"
-                sideOffset={6}
-                className="min-w-48"
-              >
-                {projects.map(p => (
-                  <DropdownMenuItem key={p.id} onClick={() => onProject(p.id)}>
-                    <ProjectGlyph icon={p.icon} size={13} />
-                    <span className="flex-1 truncate">{p.name}</span>
-                    {p.id === project.id && <CheckIcon size={13} />}
+            What would you like to do
+            <span hidden={plain}>
+              {' '}
+              in{' '}
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  className="cursor-pointer underline decoration-muted-soft decoration-dotted underline-offset-4 outline-none hover:decoration-ink"
+                  title="Choose a workspace"
+                >
+                  {project.name}
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="center"
+                  sideOffset={6}
+                  className="min-w-48"
+                >
+                  {projects.map(p => (
+                    <DropdownMenuItem
+                      key={p.id}
+                      onClick={() => onProject(p.id)}
+                    >
+                      <ProjectGlyph icon={p.icon} size={13} />
+                      <span className="flex-1 truncate">{p.name}</span>
+                      {p.id === project.id && <CheckIcon size={13} />}
+                    </DropdownMenuItem>
+                  ))}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onClick={onNewProject}>
+                    <PlusIcon size={13} />
+                    <span className="flex-1">New workspace</span>
                   </DropdownMenuItem>
-                ))}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={onNewProject}>
-                  <PlusIcon size={13} />
-                  <span className="flex-1">New workspace</span>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </span>
             ?
           </h1>
-          {groupName ? (
+          {plain ? null : groupName ? (
             <p className="inline-flex max-w-56 items-center gap-1 text-[13px] text-muted-soft">
               <span className="shrink-0 opacity-70">in</span>
               <span className="truncate" title={groupName}>
@@ -830,7 +841,7 @@ export function NewThread({
               };
             })()}
             onOpenThread={onOpenThread}
-            onOpenMcpSettings={onOpenMcpSettings}
+            onOpenMcpSettings={plain ? undefined : onOpenMcpSettings}
           />
         </div>
       </div>

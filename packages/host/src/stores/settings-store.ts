@@ -51,9 +51,12 @@ import {
   DEFAULT_BOT_TEAM_MAX_DEPTH,
   FeatureFlagId,
   type FeatureFlags,
+  MANAGED_PROFILES_FILE,
+  ManagedProfiles,
   type MessageWhileRunning,
   type NetworkAccess,
   PermissionRule,
+  Profile,
   sameRule,
   type SubagentAccess,
 } from '@n8n-werk/protocol';
@@ -78,6 +81,13 @@ import {FileDocuments} from '../data/file-documents';
 import type {DocumentStore} from '../data/storage';
 import {type HostEnv, onOwnMachine} from '../env';
 import {hostId} from '../host-id';
+import {logger} from '../log';
+
+const log = logger('settings');
+
+/** What a refused change to assigned profiles says. */
+export const PROFILES_MANAGED_ERROR =
+  'Profiles are assigned to this app and cannot be changed here.';
 
 /** Providers that always show up in Settings so their key can be added before any model is. */
 export const PRESET_PROVIDERS = [
@@ -240,6 +250,10 @@ interface StoredSettings {
   botTeamMaxDepth?: number;
   /** The feature flags the user turned on or off; a flag absent here takes the environment's default. */
   featureFlags?: Partial<Record<string, boolean>>;
+  /** The roles the user set up; none when absent. */
+  profiles?: Profile[];
+  /** The profile ordinary chats run under; none when absent or when no profile has the id. */
+  activeProfileId?: string | null;
   /** The picked theme: a user theme's folder name; n8n's own when absent. */
   theme?: string;
   /** The picked file icon theme: a pack's folder name; Werk's default icons when absent. */
@@ -293,8 +307,45 @@ const DEFAULTS: StoredSettings = {
 const SETTINGS = 'settings.json';
 const AUTH = 'auth.json';
 
+/** The managed profiles a file's text holds, one per id; null, with a warning, when it can't be used. */
+export function parseManagedProfiles(
+  text: string | undefined,
+): ManagedProfiles | null {
+  if (text === undefined) return null;
+  let json: unknown;
+
+  try {
+    json = JSON.parse(text);
+  } catch (err) {
+    log.warn(`${MANAGED_PROFILES_FILE} is not valid JSON; ignoring it`, err);
+
+    return null;
+  }
+
+  const parsed = ManagedProfiles.safeParse(json);
+
+  if (!parsed.success) {
+    log.warn(
+      `${MANAGED_PROFILES_FILE} is malformed; ignoring it: ${parsed.error.issues[0]?.message ?? 'invalid'}`,
+    );
+
+    return null;
+  }
+
+  const seen = new Set<string>();
+
+  return {
+    ...parsed.data,
+    profiles: parsed.data.profiles.filter(
+      p => !seen.has(p.id) && seen.add(p.id),
+    ),
+  };
+}
+
 export class SettingsStore {
   private readonly docs: DocumentStore;
+  /** The managed profiles file is always a file in the data folder, wherever settings are kept. */
+  private readonly managedDocs: FileDocuments;
   private readonly cipher: HostEnv['cipher'];
   private readonly flagDefaults: HostEnv['featureFlags'];
   private readonly cloudEnv: Pick<HostEnv, 'cloudProvider' | 'cloudOnly'>;
@@ -315,6 +366,9 @@ export class SettingsStore {
   /** The versions of the files this copy last read or wrote. */
   private version = 0;
   private authVersion = 0;
+  /** The assigned profiles from the managed file; null without a usable one. */
+  private managed: ManagedProfiles | null = null;
+  private managedVersion = 0;
 
   private pendingWrite: Promise<void> = Promise.resolve();
 
@@ -332,6 +386,7 @@ export class SettingsStore {
     docs?: DocumentStore,
   ) {
     this.docs = docs ?? new FileDocuments(env.dataDir);
+    this.managedDocs = new FileDocuments(env.dataDir);
     this.cipher = env.cipher;
     this.flagDefaults = env.featureFlags;
     this.cloudEnv = env;
@@ -381,6 +436,7 @@ export class SettingsStore {
 
     store.adoptTelemetryOptOutMarker();
 
+    await store.loadManaged();
     await store.flush();
 
     return store;
@@ -411,7 +467,23 @@ export class SettingsStore {
       changed = (await this.load(epoch)) || changed;
     }
 
-    return changed;
+    return (await this.loadManaged()) || changed;
+  }
+
+  /** Reads the managed profiles file when it changed. Returns whether what it assigns changed. */
+  private async loadManaged(): Promise<boolean> {
+    const version = await this.managedDocs.version(MANAGED_PROFILES_FILE);
+    if (version === this.managedVersion) return false;
+    const text =
+      version === 0
+        ? undefined
+        : await this.managedDocs.read(MANAGED_PROFILES_FILE);
+
+    const before = JSON.stringify(this.managed);
+    this.managedVersion = version;
+    this.managed = parseManagedProfiles(text);
+
+    return JSON.stringify(this.managed) !== before;
   }
 
   async flush(): Promise<void> {
@@ -800,6 +872,9 @@ export class SettingsStore {
 
   /** Whether a feature still being built is on: the user's choice, else the environment's default, else off. */
   featureFlag(id: FeatureFlagId): boolean {
+    // Assigned profiles apply whatever the flag says, so turning it off is no way out of them.
+    if (id === 'profiles' && this.managed) return true;
+
     return this.data.featureFlags?.[id] ?? this.flagDefaults?.[id] ?? false;
   }
 
@@ -807,6 +882,52 @@ export class SettingsStore {
     return Object.fromEntries(
       FeatureFlagId.options.map(id => [id, this.featureFlag(id)]),
     ) as FeatureFlags;
+  }
+
+  /** Whether the profiles come from the managed file, so nothing in the app may change them. */
+  get profilesManaged(): boolean {
+    return this.managed !== null;
+  }
+
+  /** Whether the user may switch profile: always when not managed, else only when the managed file says so. */
+  get profileSwitcher(): boolean {
+    return !this.managed || this.managed.switcher === true;
+  }
+
+  /** The assigned profiles when managed, else the saved ones that are well-formed; one per id. */
+  get profiles(): Profile[] {
+    if (this.managed) return this.managed.profiles;
+    const stored: unknown = this.data.profiles;
+    if (!Array.isArray(stored)) return [];
+    const byId = new Map<string, Profile>();
+
+    for (const item of stored) {
+      const parsed = Profile.safeParse(item);
+      if (parsed.success && !byId.has(parsed.data.id))
+        byId.set(parsed.data.id, parsed.data);
+    }
+
+    return [...byId.values()];
+  }
+
+  /**
+   * The picked profile's id; null when none is picked or the picked one is gone. When managed, the assigned one,
+   * or the managed profile picked in its place while the switcher is allowed.
+   */
+  get activeProfileId(): string | null {
+    const id = this.data.activeProfileId;
+    const picked = id && this.profiles.some(p => p.id === id) ? id : null;
+    if (!this.managed) return picked;
+
+    return (this.managed.switcher && picked) || this.managed.assigned;
+  }
+
+  /** The profile ordinary chats run under; null without one, or with the feature off. */
+  get activeProfile(): Profile | null {
+    if (!this.featureFlag('profiles')) return null;
+    const id = this.activeProfileId;
+
+    return (id && this.profiles.find(p => p.id === id)) || null;
   }
 
   get archiveRetentionDays(): number {
@@ -1226,6 +1347,21 @@ export class SettingsStore {
   }
 
   update(u: SettingsUpdate): void {
+    // Checked before anything is changed, so a refused update leaves nothing half-applied.
+    if (this.managed) {
+      // The switcher, when allowed, moves between the managed profiles and nothing else.
+      const switching =
+        this.managed.switcher === true &&
+        typeof u.activeProfileId === 'string' &&
+        this.managed.profiles.some(p => p.id === u.activeProfileId);
+
+      if (
+        u.profiles !== undefined ||
+        (u.activeProfileId !== undefined && !switching)
+      )
+        throw new Error(PROFILES_MANAGED_ERROR);
+    }
+
     if (u.policy !== undefined) this.data.policy = u.policy;
     if (u.sandbox !== undefined) this.data.sandbox = u.sandbox;
     if (u.network !== undefined) this.data.network = u.network;
@@ -1268,6 +1404,20 @@ export class SettingsStore {
       this.data.botTeamMaxDepth = u.botTeamMaxDepth;
     if (u.featureFlags)
       this.data.featureFlags = {...this.data.featureFlags, ...u.featureFlags};
+
+    if (u.profiles !== undefined) {
+      const seen = new Set<string>();
+      this.data.profiles = u.profiles.filter(
+        p => !seen.has(p.id) && seen.add(p.id),
+      );
+    }
+
+    if (u.activeProfileId !== undefined)
+      this.data.activeProfileId = u.activeProfileId;
+
+    // A profile that was deleted, or never existed, can't stay the active one.
+    if (u.profiles !== undefined || u.activeProfileId !== undefined)
+      this.data.activeProfileId = this.activeProfileId;
 
     if (u.telemetryEnabled !== undefined) {
       this.data.telemetryEnabled = u.telemetryEnabled;
@@ -2789,6 +2939,10 @@ export class SettingsStore {
       maxImages: this.maxImages,
       botTeamMaxDepth: this.botTeamMaxDepth,
       featureFlags: this.featureFlags,
+      profiles: this.profiles,
+      activeProfileId: this.activeProfileId,
+      profilesManaged: this.profilesManaged,
+      profileSwitcher: this.profileSwitcher,
       theme: this.theme,
       iconTheme: this.iconTheme,
       telemetryEnabled: this.telemetryEnabled,

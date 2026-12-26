@@ -1,5 +1,7 @@
 import {join} from 'node:path';
 
+import type {Profile} from '@n8n-werk/protocol';
+
 import type {AppContext} from '../app-context';
 import type {StoredBot} from '../bots/bots';
 import {ModManager} from '../mods/mod-manager';
@@ -9,6 +11,7 @@ import type {
   ModCreatedThreadInfo,
   ModCreateThreadInput,
   ModDraftThreadInput,
+  ModProfileInfo,
 } from '../mods/types';
 import {saveAttachment} from '../threads/attachments';
 import {botFolder} from './bots';
@@ -137,6 +140,20 @@ export function toModBotInfo(bot: StoredBot): ModBotInfo {
   };
 }
 
+/** A profile as mods see it: its id, name, labels and project, and none of what it limits. */
+export function toModProfileInfo(
+  profile: Profile | null,
+): ModProfileInfo | null {
+  return profile
+    ? {
+        id: profile.id,
+        name: profile.name,
+        labels: profile.labels ?? [],
+        ...(profile.project && {project: {...profile.project}}),
+      }
+    : null;
+}
+
 /** Wires the host mod store and runtime onto AppContext's bots, threads, storage, and secrets. */
 export async function composeMods(ctx: AppContext): Promise<ModManager> {
   const store = await ModStore.open(ctx.storage.documents, ctx.env.cipher);
@@ -216,6 +233,7 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
         updatedAt: t.updatedAt,
       }));
     },
+    activeProfile: () => toModProfileInfo(ctx.settings.activeProfile),
     allBots: () => ctx.bots.all().map(toModBotInfo),
     getBot: id => {
       const found = ctx.bots.all().find(b => b.id === id);

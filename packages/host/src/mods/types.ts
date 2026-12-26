@@ -225,6 +225,15 @@ export interface ModWorkspaceInfo {
   dirs: string[];
 }
 
+/** The profile the user works under, as a mod sees it. */
+export interface ModProfileInfo {
+  id: string;
+  name: string;
+  labels: string[];
+  /** The n8n project the role works in, when the profile names one. */
+  project?: {id: string; name: string};
+}
+
 export type ModProjectInfo = ModWorkspaceInfo;
 
 interface ModStorageBucket {
@@ -570,6 +579,15 @@ export interface HostModContext {
     /** Fires whenever the user changes which workspaces this mod is enabled for. */
     onEnabledChange(
       fn: (workspaceIds: string[] | null) => void | Promise<void>,
+    ): () => void;
+  };
+  /** The profile the user works under, read-only. Needs no permission. */
+  readonly profile: {
+    /** The active profile, or null without one. */
+    active(): ModProfileInfo | null;
+    /** Runs when the user switches profile or edits the active one. */
+    onChange(
+      fn: (profile: ModProfileInfo | null) => void | Promise<void>,
     ): () => void;
   };
   /** Direct access to connected MCP servers declared in `mod.json` (`mcp` / `mcpSlots`). Read needs `mcp.read`; writes need `mcp.write` and user confirmation. */

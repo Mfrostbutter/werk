@@ -10,6 +10,7 @@ export type SettingsTabId =
   | 'mcp'
   | 'skills'
   | 'mods'
+  | 'profiles'
   | 'cloud'
   | 'updates'
   | 'flags'
@@ -60,6 +61,25 @@ export function shownTabs<T extends {id: string}>(
 
     return true;
   });
+}
+
+/** The Settings tabs an operator profile hides: what configures the tools and the agent, not how the app looks. */
+export const OPERATOR_HIDDEN_TABS: readonly string[] = [
+  'agent',
+  'terminal',
+  'mcp',
+  'mods',
+  'models',
+  'skills',
+  'flags',
+];
+
+/** The tabs left in operator mode; all of them otherwise. */
+export function operatorTabs<T extends {id: string}>(
+  tabs: readonly T[],
+  operator: boolean,
+): T[] {
+  return tabs.filter(t => !operator || !OPERATOR_HIDDEN_TABS.includes(t.id));
 }
 
 /**

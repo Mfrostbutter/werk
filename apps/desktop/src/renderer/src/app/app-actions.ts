@@ -66,13 +66,30 @@ export interface AppActionFacts {
   hasPanel: boolean;
   isDesktopApp: boolean;
   isMobile: boolean;
+  /** An operator profile: no worktrees, tabs, splits, terminals or workspace settings. */
+  operator?: boolean;
 }
+
+/** Actions an operator profile never has. */
+const OPERATOR_BLOCKED: ReadonlySet<AppActionId> = new Set<AppActionId>([
+  'new-worktree',
+  'manage-worktrees',
+  'workspace-settings',
+  'new-tab',
+  'new-browser',
+  'toggle-terminal',
+  'split-right',
+  'split-down',
+]);
 
 /** Why the action can't run now, as a sentence for the user; null when it can. */
 export function whyNot(id: AppActionId, f: AppActionFacts): string | null {
+  if (f.operator && OPERATOR_BLOCKED.has(id))
+    return 'Not available in this profile.';
+
   switch (id) {
     case 'new-thread':
-      return f.hasWorkspaces ? null : 'Add a workspace first.';
+      return f.hasWorkspaces || f.operator ? null : 'Add a workspace first.';
 
     case 'new-sub-thread':
       if (f.inBotChat) return "Not in a bot's conversation.";

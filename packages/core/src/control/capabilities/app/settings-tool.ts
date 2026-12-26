@@ -997,6 +997,17 @@ function formatView(
     lines.push(
       `${inThread ? 'This thread runs on' : 'New threads start with'}: ${current.name}`,
     );
+  const profile = view.featureFlags.profiles
+    ? view.profiles.find(p => p.id === view.activeProfileId)
+    : undefined;
+
+  // This tool has no action that changes profiles; saying so stops the agent from offering to.
+  if (profile)
+    lines.push(
+      view.profilesManaged
+        ? `Profile: ${profile.name}. It is assigned to this app: you can't change or switch it, and neither can the user from inside the app.`
+        : `Profile: ${profile.name}. Only the user changes or switches profiles, in Settings > Profiles.`,
+    );
   const nameOf = (id: string | null) =>
     view.models.find(m => m.id === id)?.name;
 

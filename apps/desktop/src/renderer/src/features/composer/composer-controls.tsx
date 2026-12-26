@@ -7,6 +7,13 @@ import {
   PickerSection,
 } from '@/components/model-effort-picker';
 import {Button} from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {ModStatusPills} from '@/features/mods';
 import {host} from '@/lib/host';
 import {contextLimitOptions, formatContextOption} from '@/lib/model-format';
@@ -21,6 +28,8 @@ export function ComposerControls({
   onAddModel,
   openModelSignal,
   hideNetwork,
+  held,
+  plain,
 }: {
   settings: AppSettings;
   session: SessionInfo;
@@ -28,6 +37,10 @@ export function ComposerControls({
   onAddModel: () => void;
   openModelSignal?: number;
   hideNetwork?: boolean;
+  /** The models the active profile lists, when it lists any: only these are offered, by name, with nothing to adjust. */
+  held?: readonly ModelInfo[];
+  /** An operator's composer: no approval or network pickers. */
+  plain?: boolean;
 }) {
   // In a thread the choice is that thread's alone; before the first message there's no thread yet, so it sets the
   // defaults the next thread starts with.
@@ -248,9 +261,52 @@ export function ComposerControls({
     );
   };
 
+  // A profile's models: picking one is all there is, and one alone needs no picker.
+  const pickHeld = async (modelId: string) => {
+    if (modelId === session.modelId) return;
+    onSettings(
+      threadId
+        ? await host.settings({
+            type: 'settings.selectModel',
+            modelId,
+            threadId,
+          })
+        : await host.selectModel(modelId),
+    );
+  };
+
   return (
     <>
-      {settings.models.length > 0 && (
+      {held && held.length > 1 && (
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 type-caption font-normal text-muted-ink"
+              />
+            }
+          >
+            {(held.find(m => m.id === session.modelId) ?? held[0])?.name}
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            <DropdownMenuRadioGroup
+              value={
+                (held.find(m => m.id === session.modelId) ?? held[0])?.id ?? ''
+              }
+              onValueChange={(modelId: string) => void pickHeld(modelId)}
+            >
+              {held.map(m => (
+                <DropdownMenuRadioItem key={m.id} value={m.id} closeOnClick>
+                  {m.name}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      {!held && !plain && settings.models.length > 0 && (
         <ModelEffortPicker
           openSignal={openModelSignal}
           models={models}
@@ -361,23 +417,25 @@ export function ComposerControls({
           )}
         />
       )}
-      <ApprovalsPicker
-        iconOnly
-        value={policy}
-        onChange={async value => {
-          if (!value) return;
-          onSettings(
-            threadId
-              ? await host.settings({
-                  type: 'settings.setThreadAccess',
-                  threadId,
-                  policy: value,
-                })
-              : await host.updateSettings({policy: value}),
-          );
-        }}
-      />
-      {!hideNetwork && (
+      {!plain && (
+        <ApprovalsPicker
+          iconOnly
+          value={policy}
+          onChange={async value => {
+            if (!value) return;
+            onSettings(
+              threadId
+                ? await host.settings({
+                    type: 'settings.setThreadAccess',
+                    threadId,
+                    policy: value,
+                  })
+                : await host.updateSettings({policy: value}),
+            );
+          }}
+        />
+      )}
+      {!hideNetwork && !plain && (
         <NetworkPicker
           iconOnly
           value={network}
@@ -395,7 +453,10 @@ export function ComposerControls({
           }}
         />
       )}
-      <ModStatusPills slot="composer" className="ml-1" />
+      <ModStatusPills
+        slot="composer"
+        className={plain && !(held && held.length > 1) ? undefined : 'ml-1'}
+      />
     </>
   );
 }

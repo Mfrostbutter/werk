@@ -246,7 +246,15 @@ export function settingsHandlers(
               })()
             : undefined;
 
+        const prevProfile = JSON.stringify(settings.activeProfile);
         settings.update(rest);
+
+        // Switching profile, editing the active one, or turning the feature on or off.
+        if (JSON.stringify(settings.activeProfile) !== prevProfile) {
+          ctx.mods?.onProfileChanged();
+          // An operator profile holds its chats to "ask" from their next action.
+          ctx.threads.applyPolicy();
+        }
 
         if (rest.telemetryEnabled !== undefined) {
           ctx.telemetry?.setEnabled(settings.telemetryEnabled);

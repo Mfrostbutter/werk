@@ -14,6 +14,8 @@ import {
   DEFAULT_BOT_TEAM_MAX_DEPTH,
   describeProposal,
   displayText,
+  FeatureFlagId,
+  ManagedProfiles,
   MAX_BOT_TEAM_MAX_DEPTH,
   McpCatalog,
   McpCatalogEntry,
@@ -21,6 +23,7 @@ import {
   mcpSecretRefs,
   MIN_BOT_TEAM_MAX_DEPTH,
   PendingAction,
+  Profile,
   toolCallSubject,
 } from '../src/index.ts';
 
@@ -685,4 +688,178 @@ test('AppProposal normalizes legacy pre-rename project proposals and places', ()
   if (legacyMoveGroup.action === 'move_to_project') {
     assert.equal(legacyMoveGroup.workspaceId, 'ws-1');
   }
+});
+
+test('Profile needs a name and keeps its optional scope lists', () => {
+  assert.deepEqual(Profile.parse({id: 'p1', name: ' Support '}), {
+    id: 'p1',
+    name: 'Support',
+  });
+
+  const full = {
+    id: 'p2',
+    name: 'Orders',
+    instructions: 'Answer briefly.',
+    skills: [],
+    mcpServers: ['orders'],
+    labels: ['inbox:orders'],
+  };
+
+  assert.deepEqual(Profile.parse(full), full);
+  assert.equal(Profile.safeParse({id: 'p3', name: ''}).success, false);
+  assert.equal(
+    Profile.safeParse({id: 'p3', name: 'x'.repeat(61)}).success,
+    false,
+  );
+
+  assert.equal(
+    Profile.safeParse({id: 'p3', name: 'ok', instructions: 'x'.repeat(20_001)})
+      .success,
+    false,
+  );
+
+  assert.equal(
+    Profile.safeParse({id: 'p3', name: 'ok', extra: true}).success,
+    false,
+  );
+});
+
+test('Profile takes a bounded tool list per MCP server, and so does a managed file', () => {
+  const scoped = {
+    id: 'p1',
+    name: 'Sales',
+    mcpTools: {crm: ['search_records', 'find_records'], files: []},
+  };
+
+  assert.deepEqual(Profile.parse(scoped), scoped);
+  assert.deepEqual(
+    ManagedProfiles.parse({profiles: [scoped], assigned: 'p1'}).profiles[0],
+    scoped,
+  );
+
+  const names = (n: number) => Array.from({length: n}, (_, i) => `tool_${i}`);
+  const servers = (n: number) =>
+    Object.fromEntries(names(n).map(name => [name, []]));
+
+  const ok = (mcpTools: unknown) =>
+    Profile.safeParse({id: 'p1', name: 'Sales', mcpTools}).success;
+
+  assert.equal(ok({}), true);
+  assert.equal(ok({crm: names(500)}), true);
+  assert.equal(ok({crm: names(501)}), false);
+  assert.equal(ok(servers(200)), true);
+  assert.equal(ok(servers(201)), false);
+  assert.equal(ok({crm: ['']}), false);
+  assert.equal(ok({crm: ['x'.repeat(201)]}), false);
+  assert.equal(ok({['x'.repeat(201)]: []}), false);
+  assert.equal(ok({crm: 'search_records'}), false);
+  assert.equal(ok(['crm']), false);
+});
+
+test('SettingsUpdate takes profiles and a nullable active profile id', () => {
+  assert.deepEqual(SettingsUpdate.parse({}), {});
+  assert.equal(
+    SettingsUpdate.parse({activeProfileId: null}).activeProfileId,
+    null,
+  );
+
+  assert.equal(
+    SettingsUpdate.parse({profiles: [{id: 'p1', name: 'Support'}]}).profiles
+      ?.length,
+    1,
+  );
+
+  assert.throws(() => SettingsUpdate.parse({activeProfileId: ''}));
+  assert.throws(() => SettingsUpdate.parse({activeProfileId: 7}));
+  assert.throws(() => SettingsUpdate.parse({profiles: [{id: 'p1'}]}));
+  assert.equal(FeatureFlagId.safeParse('profiles').success, true);
+});
+
+test('Profile takes a project and a mode, and refuses a half project or an unknown mode', () => {
+  const orders = {
+    id: 'p1',
+    name: 'Orders',
+    project: {id: 'proj-1', name: 'Orders'},
+    mode: 'operator',
+  };
+
+  assert.deepEqual(Profile.parse(orders), orders);
+  assert.equal(Profile.parse({id: 'p2', name: 'Open'}).mode, undefined);
+  assert.equal(
+    Profile.parse({id: 'p2', name: 'Open', mode: 'builder'}).mode,
+    'builder',
+  );
+
+  for (const bad of [
+    {mode: 'admin'},
+    {project: {id: 'proj-1'}},
+    {project: {id: '', name: 'Orders'}},
+    {project: {id: 'proj-1', name: 'Orders', role: 'owner'}},
+    {project: 'proj-1'},
+  ])
+    assert.equal(
+      Profile.safeParse({id: 'p3', name: 'Bad', ...bad}).success,
+      false,
+      JSON.stringify(bad),
+    );
+});
+
+test('ManagedProfiles needs at least one profile and an assigned id that names one', () => {
+  const profiles = [
+    {id: 'orders', name: 'Orders', mode: 'operator'},
+    {id: 'it', name: 'IT operations'},
+  ];
+
+  assert.deepEqual(ManagedProfiles.parse({profiles, assigned: 'it'}), {
+    profiles,
+    assigned: 'it',
+  });
+
+  assert.equal(
+    ManagedProfiles.parse({profiles, assigned: 'orders', switcher: true})
+      .switcher,
+    true,
+  );
+
+  for (const bad of [
+    {profiles, assigned: 'nope'},
+    {profiles},
+    {profiles: [], assigned: 'orders'},
+    {profiles: [{id: 'orders'}], assigned: 'orders'},
+    {profiles, assigned: 'orders', switcher: 'yes'},
+    {assigned: 'orders'},
+  ])
+    assert.equal(
+      ManagedProfiles.safeParse(bad).success,
+      false,
+      JSON.stringify(bad),
+    );
+});
+
+test('Profile takes a list of models, and a default only when it is one of them', () => {
+  const held = {
+    id: 'p1',
+    name: 'Support',
+    models: [
+      {modelId: 'provider/small', effort: 'low', contextLimit: 50_000},
+      {modelId: 'provider/large', fast: true},
+    ],
+    defaultModel: 'provider/large',
+  };
+
+  assert.deepEqual(Profile.parse(held), held);
+  assert.equal(Profile.parse({id: 'p2', name: 'Open'}).models, undefined);
+
+  for (const bad of [
+    {models: held.models, defaultModel: 'provider/other'},
+    {defaultModel: 'provider/large'},
+    {models: []},
+    {models: [{effort: 'low'}]},
+    {models: 'provider/large'},
+  ])
+    assert.equal(
+      Profile.safeParse({id: 'p3', name: 'Bad', ...bad}).success,
+      false,
+      JSON.stringify(bad),
+    );
 });

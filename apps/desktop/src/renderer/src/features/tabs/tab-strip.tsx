@@ -110,6 +110,7 @@ export function TabStrip({
   newTabMenu?: NewTabMenuProps;
   onChat: () => void;
   onSelect: (id: string) => void;
+  /** Absent hides the + (an operator profile). */
   onNewArtifact?: () => void;
   onRename: (id: string, title: string) => void;
   onClose: (id: string) => void;
@@ -298,7 +299,7 @@ export function TabStrip({
       </div>
       {newTabMenu ? (
         <NewTabMenu {...newTabMenu} triggerClassName={LINE} />
-      ) : (
+      ) : onNewArtifact ? (
         <Tooltip>
           <TooltipTrigger
             render={
@@ -320,7 +321,7 @@ export function TabStrip({
             <TooltipShortcut>{NEW_TAB_KEY}</TooltipShortcut>
           </TooltipContent>
         </Tooltip>
-      )}
+      ) : null}
       <div className={cn('min-w-0 flex-1', LINE)} />
     </div>
   );

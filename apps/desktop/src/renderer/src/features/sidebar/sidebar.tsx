@@ -69,7 +69,10 @@ export function Sidebar({
   onOpenTerminal,
   onOpenCloudSettings,
   threadsOverview,
+  chats = false,
 }: {
+  /** An operator profile: the column is one list of chats, with no workspace named and none to open. */
+  chats?: boolean;
   /** What the rail picked: Home or a project. */
   section: ColumnSection;
   /** The workspace as the column shows it: no thread or project marked open while a page covers the thread. */
@@ -164,7 +167,7 @@ export function Sidebar({
   const openCloudSettings = useStableCallback(onOpenCloudSettings);
 
   const shownProject =
-    section.kind === 'workspace'
+    section.kind === 'workspace' && !chats
       ? projectById.get(section.workspaceId)
       : undefined;
 
@@ -416,12 +419,13 @@ export function Sidebar({
               workspace={workspace}
               projectById={projectById}
               threads={liveThreads}
-              onNewThread={currentProject ? onNewThread : undefined}
+              onNewThread={currentProject || chats ? onNewThread : undefined}
               onOpenThread={onOpenThread && openThread}
               overviewActive={threadsOverview?.active}
               onOverview={threadsOverview?.onOpen}
+              chats={chats}
             />
-            {currentProject && (
+            {currentProject && !chats && (
               <HiddenPlaces
                 key={currentProject.id}
                 project={currentProject}

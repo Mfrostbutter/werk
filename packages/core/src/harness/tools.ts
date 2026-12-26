@@ -35,6 +35,7 @@ export interface HarnessToolsOptions {
     extraGlobalRoots?: SkillArgs[8];
     excludeAppSkills?: SkillArgs[9];
     autoApproveRemote?: SkillArgs[10];
+    onlySkills?: SkillArgs[11];
   };
   /** Connected services: their tools (an MCP provider), and the namespaces subagents and scripts may call. */
   services?: {
@@ -66,6 +67,7 @@ export async function harnessTools(
     s.extraGlobalRoots,
     s.excludeAppSkills,
     s.autoApproveRemote,
+    s.onlySkills,
   );
 
   const namespaces = services?.namespaces ?? [];

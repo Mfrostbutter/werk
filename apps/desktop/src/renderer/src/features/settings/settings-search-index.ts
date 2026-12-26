@@ -917,6 +917,7 @@ const TAB_LABELS: Record<SettingsTabId, string> = {
   mcp: 'MCP',
   skills: 'Skills',
   mods: 'Mods',
+  profiles: 'Profiles',
   cloud: 'Account & Cloud',
   updates: 'Updates',
   flags: 'Feature flags',

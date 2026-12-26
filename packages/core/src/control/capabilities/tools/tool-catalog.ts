@@ -31,6 +31,8 @@ export interface ToolNamespace extends CatalogEntry {
   toolAliases?: Readonly<Record<string, string>>;
   /** By the name the model passes to `call_tool`. */
   tools: Tools;
+  /** What to say when a tool left out of `tools` is asked for; undefined when the name is simply unknown. */
+  refusal?: (tool: string) => string | undefined;
   /** The name a call shows under in transcripts; the tool's own name by default. */
   displayName?: (tool: string) => string;
   /**
@@ -187,7 +189,11 @@ A lookup that lists ${FULL_UP_TO} tools or fewer gives their full schemas. The f
           });
 
           if (hits.length) found.push(...hits);
-          else notes.push(missingTool(scope, wanted));
+          else
+            notes.push(
+              scope.map(ns => ns.refusal?.(wanted)).find(isDefined) ??
+                missingTool(scope, wanted),
+            );
         }
       } else {
         let re: RegExp | undefined;
@@ -298,7 +304,11 @@ A lookup that lists ${FULL_UP_TO} tools or fewer gives their full schemas. The f
         error: `No namespace "${namespace}" in the catalog. Namespaces: ${namespaceList()}`,
       };
     const name = findName(ns, tool);
-    if (!name) return {ok: false, error: missingTool([ns], tool)};
+    if (!name)
+      return {
+        ok: false,
+        error: ns.refusal?.(tool) ?? missingTool([ns], tool),
+      };
     const def = ns.tools[name]!;
     const raw = parseArgs(rawArgs);
 

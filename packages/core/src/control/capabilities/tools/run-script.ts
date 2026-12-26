@@ -633,6 +633,9 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             const tool = ns.tools[canonicalTool];
 
             if (!tool || typeof tool.run !== 'function') {
+              const refusal = ns.refusal?.(toolName);
+              if (refusal) throw new Error(refusal);
+
               throw new Error(
                 `Unknown tool "${toolName}" in namespace "${namespace}". Available: ${Object.keys(ns.tools).join(', ')}`,
               );

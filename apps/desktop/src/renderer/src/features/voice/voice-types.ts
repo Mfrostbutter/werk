@@ -20,6 +20,7 @@ export type VoiceSettingsTab =
   | 'mcp'
   | 'skills'
   | 'mods'
+  | 'profiles'
   | 'cloud'
   | 'updates'
   | 'flags'

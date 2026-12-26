@@ -235,6 +235,7 @@ export const FeatureFlagId = z.enum([
   'voiceControl',
   'mods',
   'projects',
+  'profiles',
 ]);
 export type FeatureFlagId = z.infer<typeof FeatureFlagId>;
 
@@ -272,6 +273,11 @@ export const FEATURE_FLAGS: Record<
     description:
       'Group worktrees and tasks into named projects with a project overview, Catch-up summaries, and Linear ticket launches.',
   },
+  profiles: {
+    label: 'Profiles',
+    description:
+      'Switch between roles you work under, each with its own instructions, skills, and MCP servers for ordinary chats.',
+  },
 };
 
 /** How big a cloud sandbox machine is. */
@@ -298,6 +304,93 @@ export const FavoriteModel = z.strictObject({
   fast: z.boolean().nullable().optional(),
 });
 export type FavoriteModel = z.infer<typeof FavoriteModel>;
+
+/** The most profiles kept. */
+export const MAX_PROFILES = 50;
+
+/** How much of the app a role gets: `builder` is all of it, `operator` is chat without the coding tools. */
+export const ProfileMode = z.enum(['builder', 'operator']);
+export type ProfileMode = z.infer<typeof ProfileMode>;
+
+/** The most models a profile lists. */
+export const MAX_PROFILE_MODELS = 50;
+
+/** The most MCP servers a profile lists tools for. */
+export const MAX_PROFILE_TOOL_SERVERS = 200;
+
+/** The most tools a profile allows of one MCP server. */
+export const MAX_PROFILE_SERVER_TOOLS = 500;
+
+/** A role the user works under: what ordinary chats get while it is the active one. */
+export const Profile = z
+  .strictObject({
+    id: z.string().min(1).max(200),
+    name: z.string().trim().min(1).max(60),
+    /** Added to the context of every ordinary chat. */
+    instructions: z.string().max(20_000).optional(),
+    /** The only skills chats may list and load, by name; absent allows every skill. */
+    skills: z.array(z.string().min(1).max(200)).max(500).optional(),
+    /** The only MCP servers chats get, by name; absent allows every enabled server. */
+    mcpServers: z.array(z.string().min(1).max(200)).max(200).optional(),
+    /**
+     * The only tools chats get of an MCP server, by server name; a server with no key keeps every tool, an empty
+     * list allows none.
+     */
+    mcpTools: z
+      .record(
+        z.string().min(1).max(200),
+        z.array(z.string().min(1).max(200)).max(MAX_PROFILE_SERVER_TOOLS),
+      )
+      .refine(m => Object.keys(m).length <= MAX_PROFILE_TOOL_SERVERS, {
+        message: `At most ${MAX_PROFILE_TOOL_SERVERS} servers.`,
+      })
+      .optional(),
+    /** Free-form tags mods can read, e.g. `inbox:orders`. */
+    labels: z.array(z.string().min(1).max(100)).max(50).optional(),
+    /** The one n8n project this role works in, for mods to key messages on. */
+    project: z
+      .strictObject({
+        id: z.string().trim().min(1).max(200),
+        name: z.string().trim().min(1).max(200),
+      })
+      .optional(),
+    /** `operator` takes the shell, file and code tools away from chats; absent means `builder`. */
+    mode: ProfileMode.optional(),
+    /**
+     * The only models chats may run on, each at its own fixed effort, context limit and speed; absent allows every
+     * model. `modelId` is a model's id as the composer's picker has it.
+     */
+    models: z.array(FavoriteModel).min(1).max(MAX_PROFILE_MODELS).optional(),
+    /** The `modelId` of the entry a new chat starts on; the first entry when absent. */
+    defaultModel: z.string().min(1).max(200).optional(),
+  })
+  .refine(
+    p =>
+      p.defaultModel === undefined ||
+      (p.models ?? []).some(m => m.modelId === p.defaultModel),
+    {
+      message: '`defaultModel` must be the `modelId` of one of `models`.',
+      path: ['defaultModel'],
+    },
+  );
+export type Profile = z.infer<typeof Profile>;
+
+/** The managed file that assigns profiles, kept beside the settings file. */
+export const MANAGED_PROFILES_FILE = 'managed-profiles.json';
+
+/** Profiles given to the user: the only ones offered, and the one they work under. */
+export const ManagedProfiles = z
+  .object({
+    profiles: z.array(Profile).min(1).max(MAX_PROFILES),
+    /** The id of the profile the user works under. */
+    assigned: z.string().min(1).max(200),
+    /** Shows the sidebar switcher anyway, to move between the managed profiles. */
+    switcher: z.boolean().optional(),
+  })
+  .refine(m => m.profiles.some(p => p.id === m.assigned), {
+    message: '`assigned` must be the id of one of the profiles.',
+  });
+export type ManagedProfiles = z.infer<typeof ManagedProfiles>;
 
 /** Default maximum number of levels in a bot team hierarchy (4 levels: depth 0 to 3). */
 export const DEFAULT_BOT_TEAM_MAX_DEPTH = 4;
@@ -387,6 +480,14 @@ export const SettingsView = z.object({
   botTeamMaxDepth: z.number(),
   /** Which features still being built are on. */
   featureFlags: FeatureFlags,
+  /** The roles the user set up; empty by default. */
+  profiles: z.array(Profile),
+  /** The profile ordinary chats run under; null runs them under none. */
+  activeProfileId: z.string().nullable(),
+  /** Whether the profiles are assigned by a managed file, so the app can't change them. */
+  profilesManaged: z.boolean(),
+  /** Whether the user may switch profile: always when not managed, else only when the managed file allows it. */
+  profileSwitcher: z.boolean(),
   /** The app's theme: `n8n`, or the folder name of one of the user's themes in `~/.n8n-loop/themes`. */
   theme: z.string(),
   /** The app's file icon theme: `default`, or the folder name of a pack in `~/.n8n-werk/icon-themes`. */

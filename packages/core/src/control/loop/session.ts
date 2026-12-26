@@ -1658,6 +1658,7 @@ export class Session {
           sections: this.extra.sections,
           namespaces: this.catalogNamespaces(),
           jobs: this.jobs?.running(),
+          omitWorkspace: Boolean(this.extra.omitWorkspace),
         },
         {snapshots: !before},
       ),
@@ -1747,8 +1748,11 @@ export class Session {
     baseTold?: Record<string, string>,
   ) {
     // The providers' sources come and go with their tools, so the ledger is put together when it's asked.
+    // A session told nothing of its workspace hears nothing of the files changed in it either.
+    const watch = this.extra.omitWorkspace ? this.watch?.source : undefined;
+
     return new NoteLedger([
-      ...this.noteSources,
+      ...this.noteSources.filter(s => s !== watch),
       ...(this.stepBudget ? [this.stepBudget] : []),
       ...(this.extra.notes ?? []),
     ]).collect(moment, baseTold ?? toldIn(this.messages), step, subject, whole);

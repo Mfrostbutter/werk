@@ -54,7 +54,10 @@ export function Titlebar({
   bot,
   onBotsOverview,
   onNewThread,
+  chats = false,
 }: {
+  /** An operator profile: the path is the thread's title alone, with no workspace, branch or folder. */
+  chats?: boolean;
   /** A Bots page is open: the page under Bots, and the way back to a bot's conversation. */
   hub?: {
     page?: string;
@@ -367,6 +370,8 @@ export function Titlebar({
           {/* A bot's conversation is titled with its name already, so the tabs say it once. */}
           {tabs}
         </Breadcrumb>
+      ) : chats ? (
+        project && <Breadcrumb>{tabs}</Breadcrumb>
       ) : (
         project && (
           <Breadcrumb>

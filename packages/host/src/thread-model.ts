@@ -108,10 +108,15 @@ export function threadModel(
   preferSubagent: boolean,
 ): ResolvedModel {
   const {store, settings} = ctx;
-  const config =
-    (preferSubagent
-      ? settings.subagentModelFor(store.thread(threadId)?.subagentModelId)
-      : undefined) ?? settings.modelFor(store.thread(threadId)?.modelId);
+  // Held to a profile's model, side tasks run on it too.
+  const held = ctx.heldModel(threadId, store.thread(threadId)?.workspaceId);
+  const config = held
+    ? held === 'app-default'
+      ? settings.modelFor(undefined)
+      : settings.model(held.modelId)
+    : ((preferSubagent
+        ? settings.subagentModelFor(store.thread(threadId)?.subagentModelId)
+        : undefined) ?? settings.modelFor(store.thread(threadId)?.modelId));
 
   const connection = config && settings.connection(config.id);
   if (!connection)

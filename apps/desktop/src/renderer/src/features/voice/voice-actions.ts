@@ -154,6 +154,7 @@ export const SETTINGS_TAB_LABELS: Record<VoiceSettingsTab, string> = {
   mcp: 'MCP',
   skills: 'Skills',
   mods: 'Mods',
+  profiles: 'Profiles',
   cloud: 'Account & Cloud',
   updates: 'Updates',
   flags: 'Feature flags',

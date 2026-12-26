@@ -73,7 +73,7 @@ import {
 import {composeMemory, type HostMemoryStore} from './composition/memory';
 import {composeMods} from './composition/mods';
 import {composeThreadRoutines} from './composition/thread-routines';
-import {sessionTools} from './composition/tools';
+import {forcedPolicy, sessionTools} from './composition/tools';
 import {composeUsage, createTelemetryAiObserver} from './composition/usage';
 import {fileStorage} from './data/file-storage';
 import {PgOrgEventStore} from './data/pg/pg-org-events';
@@ -108,6 +108,7 @@ import {
 import type {SkillWatch} from './memory/skill-watch';
 import {modelPrice} from './model-price';
 import type {ModManager} from './mods/mod-manager';
+import {modelProfile, type ProfileModel, profileModel} from './profile-models';
 import {resolveRuntime} from './runtime';
 import {threadEffort} from './runtime';
 import {ScriptRunner} from './scripts/script-runner';
@@ -394,6 +395,7 @@ export class AppContext {
         threadId ? this.store.thread(threadId)?.modelId : undefined,
       )?.id ?? null,
     policyFor: threadId =>
+      (threadId ? forcedPolicy(this, threadId) : undefined) ??
       (threadId ? this.store.thread(threadId)?.policy : undefined) ??
       this.settings.policy,
     threadSettingsFor: threadId => {
@@ -801,6 +803,7 @@ export class AppContext {
         },
       },
       extraTools: sessionTools(this),
+      forcedPolicy: threadId => forcedPolicy(this, threadId),
       ownRules: (workspaceId, threadId) => {
         const bot = botForThread(this, workspaceId, threadId);
         if (!bot) return null;
@@ -2008,6 +2011,7 @@ export class AppContext {
       botDir,
       readOnly,
       placementOverride,
+      this.heldModel(threadId, workspaceId),
     );
 
     return {
@@ -2015,6 +2019,30 @@ export class AppContext {
       memoryModel:
         runtime.memoryModel && this.memoryCalls.tracking(runtime.memoryModel),
     };
+  }
+
+  /**
+   * The model the active profile holds a thread, or a project's blank page, to; undefined when it holds none. A blank
+   * page goes by the model new threads start on.
+   */
+  heldModel(threadId: string | null, projectId?: string): ProfileModel {
+    return profileModel(
+      modelProfile(this, threadId, projectId),
+      threadId
+        ? this.store.thread(threadId)?.modelId
+        : this.settings.defaultModelId,
+      id => Boolean(this.settings.model(id)),
+      message => this.warnOnce(message),
+    );
+  }
+
+  private readonly warned = new Set<string>();
+
+  /** Logs a warning the first time it is given, so one repeated on every turn is said once. */
+  private warnOnce(message: string): void {
+    if (this.warned.has(message)) return;
+    this.warned.add(message);
+    console.warn(message);
   }
 
   /** The project's learned skills; none while its memory is off. */
@@ -2071,7 +2099,26 @@ export class AppContext {
   async syncFromDisk(): Promise<void> {
     await this.store.refreshAsync();
     this.threads.runs.checkAll();
-    if (await this.settings.refresh()) this.threads.invalidateAll();
+    const profileView = () =>
+      JSON.stringify([
+        this.settings.activeProfile,
+        this.settings.profiles,
+        this.settings.profilesManaged,
+        this.settings.profileSwitcher,
+      ]);
+
+    const prevProfile = JSON.stringify(this.settings.activeProfile);
+    const prevView = profileView();
+
+    if (await this.settings.refresh()) {
+      this.threads.invalidateAll();
+      // A new policy reaches live sessions at once, e.g. when the managed file assigns an operator profile.
+      this.threads.applyPolicy();
+      if (JSON.stringify(this.settings.activeProfile) !== prevProfile)
+        this.mods?.onProfileChanged();
+      // The managed file is not something a window saved, so windows are told.
+      if (profileView() !== prevView) this.broadcastSettings();
+    }
 
     if (await this.refreshMcpConfig?.()) {
       void this.mcpService?.start().catch(() => {});

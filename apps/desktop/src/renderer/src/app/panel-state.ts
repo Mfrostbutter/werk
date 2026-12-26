@@ -84,6 +84,8 @@ export const visiblePanelTabs = (
   modPanels: readonly ModPanelContribution[] = [],
   pulls = false,
   activeRailPage?: {modId: string; id: string} | null,
+  /** An operator profile: the built-in tabs (files, changes, ports, scripts and the rest) are left out. */
+  operator = false,
 ): readonly PanelTab[] => {
   if (activeRailPage) {
     return modPanels
@@ -105,12 +107,16 @@ export const visiblePanelTabs = (
 
   const modTabs = conversationModTabs(modPanels, 'thread', hasGit, schedules);
 
-  const key = `${hasGit}:${schedules}:${issue}:${pulls}`;
+  const key = operator
+    ? 'operator'
+    : `${hasGit}:${schedules}:${issue}:${pulls}`;
+
   let base = shownTabs.get(key);
 
   if (!base) {
     base = PANEL_TABS.filter(
       t =>
+        !operator &&
         (hasGit || !GIT_ONLY.includes(t)) &&
         (pulls || t !== 'pulls') &&
         (schedules || t !== 'schedules') &&

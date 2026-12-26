@@ -77,10 +77,13 @@ export function WindowBar({
   panelNeed,
   voiceActive,
   onToggleVoice,
+  feedback = true,
   children,
 }: {
   updateLabel?: string | null;
   onUpdate?: () => void;
+  /** False leaves the Feedback button out (an operator profile). */
+  feedback?: boolean;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
   panelOpen: boolean;
@@ -196,7 +199,7 @@ export function WindowBar({
             {updateLabel}
           </Button>
         )}
-        <FeedbackButton />
+        {feedback && <FeedbackButton />}
         {onToggleVoice ? (
           <Tooltip>
             <TooltipTrigger

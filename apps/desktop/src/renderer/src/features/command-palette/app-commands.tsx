@@ -43,11 +43,16 @@ import {
 
 import type {AppActionId, AppActions} from '@/app/app-actions';
 import {modIcon, runModAction} from '@/features/mods';
+import {profilePickerModels} from '@/features/profiles/profile-form';
+import {
+  operatorKeepsCommand,
+  operatorMode,
+} from '@/features/settings/operator-mode';
 import {
   SETTINGS_TABS,
   type SettingsTabId,
 } from '@/features/settings/settings-tabs';
-import {shownTabs} from '@/features/settings/shown-tabs';
+import {operatorTabs, shownTabs} from '@/features/settings/shown-tabs';
 import {ThreadStatusMark} from '@/features/sidebar/thread-row';
 import {NEW_ARTIFACT_SEARCH} from '@/lib/focus';
 import {local} from '@/lib/host';
@@ -233,6 +238,17 @@ export function threadSearchCommand(
 /** Everything the Cmd+K palette offers, given what's open now. */
 export function appCommands(a: AppCommandsInput): PaletteCommand[] {
   const model = a.settings?.models.find(m => m.id === a.modelId);
+  // An operator's threads are one list of chats, with no workspace or place named.
+  const operator = operatorMode(a.settings);
+  const groupOf = (t: ThreadSummary) => (operator ? '' : t.workspaceId);
+  // The models the active profile lists: the only ones to change to, with no effort or subagent model to pick.
+  const held = a.settings?.featureFlags.profiles
+    ? profilePickerModels(
+        a.settings.profiles.find(p => p.id === a.settings!.activeProfileId),
+        a.settings.models,
+      )
+    : undefined;
+
   const actions: PaletteCommand[] = [];
   // Each project, found from the top level once something is typed (it's also under "Switch project").
   const projects: PaletteCommand[] = [];
@@ -350,7 +366,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
   // The open thread's model and subagents: their own group, apart from app-wide actions.
   const thread: PaletteCommand[] = [];
 
-  if (a.settings?.models.length)
+  if (a.settings?.models.length && (!held || held.length > 1))
     thread.push({
       id: 'model',
       group: 'Thread',
@@ -359,7 +375,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       meta: model?.name,
       placeholder: 'Pick a model…',
       items: () =>
-        a.settings!.models.map(m => ({
+        (held ?? a.settings!.models).map(m => ({
           id: m.id,
           group: 'Model',
           label: m.name,
@@ -369,17 +385,18 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
           run: () => a.selectModel(m.id),
         })),
     });
-  thread.push(
-    ...effortCommand(
-      'effort',
-      'Change reasoning effort',
-      model,
-      a.setEffort,
-      a.threadEffort,
-    ),
-  );
+  if (!held)
+    thread.push(
+      ...effortCommand(
+        'effort',
+        'Change reasoning effort',
+        model,
+        a.setEffort,
+        a.threadEffort,
+      ),
+    );
 
-  if (a.setSubagentModel && a.settings?.models.length) {
+  if (!held && a.setSubagentModel && a.settings?.models.length) {
     const own = a.settings.models.find(m => m.id === a.threadSubagentModelId);
     const app = a.settings.models.find(
       m => m.id === a.settings!.subagentModelId,
@@ -420,7 +437,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
 
   // The thread's own effort for its subagents, on the model they run on: the thread's pick, else the app's, else the
   // thread's own model. Only that model's levels are offered; a pick it doesn't offer runs at its own effort.
-  if (a.setSubagentEffort && a.settings?.models.length) {
+  if (!held && a.setSubagentEffort && a.settings?.models.length) {
     const runsOn =
       a.settings.models.find(m => m.id === a.threadSubagentModelId) ??
       a.settings.models.find(m => m.id === a.settings!.subagentModelId) ??
@@ -633,36 +650,32 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
   const newest = new Map<string, number>();
 
   for (const t of open)
-    newest.set(
-      t.workspaceId,
-      Math.max(newest.get(t.workspaceId) ?? 0, t.updatedAt),
-    );
+    newest.set(groupOf(t), Math.max(newest.get(groupOf(t)) ?? 0, t.updatedAt));
 
   const rank = (id: string) =>
     id === a.currentProjectId ? Infinity : (newest.get(id) ?? 0);
 
   const sorted = open.sort(
     (x, y) =>
-      rank(y.workspaceId) - rank(x.workspaceId) ||
-      (x.workspaceId < y.workspaceId
-        ? -1
-        : x.workspaceId > y.workspaceId
-          ? 1
-          : 0) ||
+      rank(groupOf(y)) - rank(groupOf(x)) ||
+      (groupOf(x) < groupOf(y) ? -1 : groupOf(x) > groupOf(y) ? 1 : 0) ||
       y.updatedAt - x.updatedAt,
   );
 
   const byProject = new Map<string, PaletteCommand[]>();
 
   for (const t of sorted) {
-    const project = a.projectName(t.workspaceId) ?? 'Threads';
+    const project = operator
+      ? 'Chats'
+      : (a.projectName(t.workspaceId) ?? 'Threads');
+
     // Where it works, so two threads with the same title in different worktrees can be told apart. The project is
     // the group's heading, so only a search, which drops the headings, needs it on the row.
-    const place = a.placeName?.(t);
+    const place = operator ? undefined : a.placeName?.(t);
     const age = ago(t.updatedAt);
-    const where = [project, place].filter(Boolean).join(' / ');
-    const rows = byProject.get(t.workspaceId) ?? [];
-    byProject.set(t.workspaceId, rows);
+    const where = operator ? '' : [project, place].filter(Boolean).join(' / ');
+    const rows = byProject.get(groupOf(t)) ?? [];
+    byProject.set(groupOf(t), rows);
     rows.push({
       id: `thread:${t.id}`,
       group: project,
@@ -806,10 +819,9 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
   // Each settings tab, found by what someone wants to change ("slack", "dark mode", "api key") once they type.
   // A tab behind a feature flag that's off isn't offered.
   const flags = a.settings?.featureFlags;
-  const settingsTabs = shownTabs(
-    SETTINGS_TABS,
-    id => flags?.[id] ?? false,
-    Boolean(local()),
+  const settingsTabs = operatorTabs(
+    shownTabs(SETTINGS_TABS, id => flags?.[id] ?? false, Boolean(local())),
+    operatorMode(a.settings),
   ).map((tab): PaletteCommand => ({
     id: `settings:${tab.id}`,
     group: 'Settings',
@@ -822,7 +834,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     run: () => a.openSettings(tab.id),
   }));
 
-  return [
+  const all = [
     ...(a.files ? explorerCommands(a.files) : []),
     ...actions,
     ...thread,
@@ -831,4 +843,6 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     ...settingsTabs,
     ...threadMatches,
   ];
+
+  return operator ? all.filter(operatorKeepsCommand) : all;
 }

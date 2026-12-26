@@ -20,6 +20,7 @@ import {
   type TurnOptions,
 } from '@n8n-werk/core';
 import {
+  type ApprovalPolicy,
   type Attachment,
   type CoreEvent,
   type McpUpdateCard,
@@ -189,6 +190,8 @@ export interface ThreadRegistryDeps {
     messages: {id: string; message: OutgoingMessage}[],
   ): void | Promise<void>;
   timing?: Partial<RunTiming>;
+  /** A policy the thread is held to whatever it or the app picked, e.g. `ask` under an operator profile. */
+  forcedPolicy?(threadId: string): ApprovalPolicy | undefined;
   runtime(
     workspaceId: string,
     threadId: string | null,
@@ -1538,10 +1541,12 @@ export class ThreadRegistry {
         contextWindow,
         maxOutput,
       },
-      // Agent reviews always stay read-only; bots keep the policy they were given; other threads follow the app's.
+      // Agent reviews always stay read-only; a forced policy wins next; bots keep the policy they were given; other threads follow the app's.
       policy: meta.reviewOf
         ? 'read-only'
-        : (meta.policy ?? this.deps.settings.policy),
+        : (this.deps.forcedPolicy?.(threadId) ??
+          meta.policy ??
+          this.deps.settings.policy),
       // A change in settings rebuilds the session (invalidateAll), so it applies from the next turn.
       limits: {
         maxSteps: this.deps.settings.maxSteps,
@@ -1623,7 +1628,8 @@ export class ThreadRegistry {
             {
               policy: meta.reviewOf
                 ? 'read-only'
-                : this.deps.store.thread(threadId)?.policy,
+                : (this.deps.forcedPolicy?.(threadId) ??
+                  this.deps.store.thread(threadId)?.policy),
               network: meta.network,
             },
           ),
@@ -1751,7 +1757,9 @@ export class ThreadRegistry {
       t.session.setPolicy(
         meta?.reviewOf
           ? 'read-only'
-          : (meta?.policy ?? this.deps.settings.policy),
+          : (this.deps.forcedPolicy?.(id) ??
+              meta?.policy ??
+              this.deps.settings.policy),
       );
     }
   }

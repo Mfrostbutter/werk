@@ -56,6 +56,7 @@ import {
   SettingsPage,
   type SettingsSearchState,
   type SettingsTabId,
+  useOperatorMode,
 } from '@/features/settings';
 import {canNewWorktree, requestNewWorktree} from '@/features/sidebar';
 import {NewArtifactPage, type OpenTabChoice} from '@/features/tabs';
@@ -185,7 +186,7 @@ interface Props {
   botThreads: readonly ThreadSummary[];
   botWaitingMap: ReadonlyMap<string, BotWaitingSummary>;
   onSelectBot: (bot: Bot) => void;
-  onNewBot: (draft?: BotInput) => void;
+  onNewBot?: (draft?: BotInput) => void;
   onEditBot: (bot: Bot) => void;
   onToggleBotMute: (bot: Bot) => void;
   onDeleteBot: (bot: Bot) => void;
@@ -274,6 +275,7 @@ export function MainPage(props: Props): ReactNode {
   const groupPage = projectsOn ? rawGroupPage : null;
   const error = session.error;
   const {scroller} = props;
+  const operator = useOperatorMode();
 
   // Every kind scrolls in the same element, so a page opened over the transcript would start wherever the transcript
   // was scrolled to. Each page, and the same page in another thread, starts at its top; the transcript puts itself
@@ -601,6 +603,14 @@ export function MainPage(props: Props): ReactNode {
       );
 
     case 'welcome':
+      // An operator adds no workspace or bot; the app opens the place chats start in by itself.
+      if (operator)
+        return (
+          <p className="px-8 py-10 text-center type-small text-muted-ink">
+            No chat is open yet.
+          </p>
+        );
+
       return (
         <Welcome
           onCreateProject={() => nav.openProject(null)}
@@ -701,6 +711,7 @@ export function MainPage(props: Props): ReactNode {
       return (
         <McpIconsContext.Provider value={props.mcpIcons}>
           <NewThread
+            plain={operator}
             project={project}
             projects={workspace.workspaces.filter(
               p => !botProjectIds.has(p.id),
@@ -778,6 +789,8 @@ export function NewArtifact({
   const threadId = session.threadId ?? null;
   const {artifactTabs, fileTabs, commandTabs, browserTabs, toolTabs} = tabs;
   const showTab = nav.showTab;
+  // An operator opens no terminal, browser or file from this page.
+  const operator = useOperatorMode();
 
   /** Brings a tab this page just opened to the front, in the pane whose + opened the page. */
   const showNew = (id: string) => {
@@ -838,7 +851,7 @@ export function NewArtifact({
         };
       })}
       onNewTerminal={
-        hasShell
+        hasShell && !operator
           ? leaving(
               (i?: number) =>
                 void tabs.openTerminalTab(i).then(id => id && nav.placeNew(id)),
@@ -846,7 +859,7 @@ export function NewArtifact({
           : undefined
       }
       onNewBrowser={
-        local && threadId
+        local && threadId && !operator
           ? leaving(
               () =>
                 void browserTabs
@@ -857,11 +870,15 @@ export function NewArtifact({
           : undefined
       }
       // Files open on a new thread's page too, and go with the thread when it starts.
-      onOpenExplorer={leaving(() => {
-        // A tab that says to pick a file opens in front; the file picked takes its place.
-        showNew(fileTabs.openPicker());
-        nav.showFiles();
-      })}
+      onOpenExplorer={
+        operator
+          ? undefined
+          : leaving(() => {
+              // A tab that says to pick a file opens in front; the file picked takes its place.
+              showNew(fileTabs.openPicker());
+              nav.showFiles();
+            })
+      }
       onOpenArtifact={leaving((group: string) => {
         // An open tab comes to the front as it was; otherwise it opens on the newest version.
         const open = artifactTabs.tabs.find(t => t.group === group);
@@ -935,6 +952,7 @@ function Transcript({
   onLoadEarlierEvents,
   readOnly,
 }: Props) {
+  const operator = useOperatorMode();
   const bot = thread && bots?.bots.find(b => b.threadId === thread.id);
   const archived = Boolean(
     thread?.archivedAt && workspace.activeThreadId === thread.id,
@@ -963,14 +981,16 @@ function Transcript({
           loadingEarlierEvents={loadingEarlierEvents}
           omittedFinishedTurns={session?.omittedFinishedTurns ?? 0}
           onLoadEarlierEvents={onLoadEarlierEvents}
-          pricing={session.pricing}
+          // An operator sees no costs, no fork button and no trace of the work behind a reply.
+          pricing={operator ? null : session.pricing}
+          plain={operator}
           onShowCost={turnsAfter => {
             threadContext.selectFromEnd(turnsAfter);
             nav.openPage({kind: 'context'});
           }}
           // A bot keeps one conversation, so it can't be forked into a second; read-only local threads can't mutate.
           onFork={
-            session.threadId && !bot && !readOnly
+            session.threadId && !bot && !readOnly && !operator
               ? turns => void fork(turns)
               : undefined
           }

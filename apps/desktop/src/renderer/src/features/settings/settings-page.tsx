@@ -6,6 +6,7 @@ import {Page, PageBody} from '@/components/page';
 import {SettingsHeader} from '@/components/settings-group';
 import {McpPanel} from '@/features/mcp';
 import {ModsTab, type ModsState} from '@/features/mods';
+import {ProfilesTab} from '@/features/profiles';
 
 import {AccessibilityTab} from './accessibility-tab';
 import {AdvancedTab} from './advanced-tab';
@@ -280,6 +281,13 @@ export function SettingsPage({
         {tab === 'skills' && <SkillsTab blurb={current.blurb} />}
         {tab === 'mods' && (
           <ModsTab blurb={current.blurb} mods={mods} onAskLoop={onAskLoopMod} />
+        )}
+        {tab === 'profiles' && (
+          <ProfilesTab
+            settings={settings}
+            blurb={current.blurb}
+            onSave={onSave}
+          />
         )}
         {tab === 'cloud' && (
           <CloudTab settings={settings} blurb={current.blurb} onSave={onSave} />

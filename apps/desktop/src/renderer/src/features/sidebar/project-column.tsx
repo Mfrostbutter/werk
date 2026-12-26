@@ -1093,7 +1093,10 @@ export function HomeColumn({
   onOpenThread,
   overviewActive = false,
   onOverview,
+  chats = false,
 }: {
+  /** An operator profile: the list is titled Chats and its rows name no workspace, branch or folder. */
+  chats?: boolean;
   workspace: AppState;
   projectById: ReadonlyMap<string, Workspace>;
   /** The live (unarchived) threads. */
@@ -1226,7 +1229,7 @@ export function HomeColumn({
   );
 
   const renderThreadRow = (t: ThreadSummary) => {
-    const project = projectById.get(t.workspaceId);
+    const project = chats ? undefined : projectById.get(t.workspaceId);
     const place = threadPlace(
       t,
       project,
@@ -1242,7 +1245,7 @@ export function HomeColumn({
         thread={t}
         active={t.id === workspace.activeThreadId}
         project={project}
-        place={place?.label}
+        place={chats ? undefined : place?.label}
         finished={finished}
         onOpen={onOpenThread}
       />
@@ -1253,7 +1256,7 @@ export function HomeColumn({
     <>
       <SidebarTop
         className="h-10"
-        title="Recent"
+        title={chats ? 'Chats' : 'Recent'}
         icon={
           <SidebarTopGlyph>
             <MessagesSquareIcon size={15} strokeWidth={1.9} />
@@ -1275,7 +1278,7 @@ export function HomeColumn({
         }
       />
       {/* The column's own page, as a workspace's: every thread, across workspaces, to filter and sort. */}
-      {onOverview && (
+      {onOverview && !chats && (
         <SidebarPages className="grid-cols-1">
           <SidebarPageButton active={overviewActive} onClick={onOverview}>
             <LayoutGridIcon size={13} />
@@ -1285,7 +1288,7 @@ export function HomeColumn({
       )}
       <SidebarScroll className="pt-1">
         {/* The same caption a workspace's column opens its list with. */}
-        <SidebarCaption>Threads</SidebarCaption>
+        <SidebarCaption>{chats ? 'Chats' : 'Threads'}</SidebarCaption>
         <ul className="flex flex-col gap-px empty:hidden">
           {drafts.map((d, i) => (
             <DraftItem
@@ -1295,8 +1298,8 @@ export function HomeColumn({
               parentId={d.parentId}
               groupId={d.groupId}
               active={d.id === drafting}
-              showProject
-              localBranch={localBranchOf(d.project)}
+              showProject={!chats}
+              localBranch={chats ? null : localBranchOf(d.project)}
               below={drafts[i + 1]}
               onOpen={onOpenThread}
               onGone={() => setHeld(h => (h === d.id ? null : h))}
@@ -1306,7 +1309,9 @@ export function HomeColumn({
         {activeRecent.length === 0 && mergedRecent.length === 0 ? (
           drafts.length === 0 && (
             <p className="px-2 py-1 type-small text-muted-ink">
-              Your threads will show up here.
+              {chats
+                ? 'Your chats will show up here.'
+                : 'Your threads will show up here.'}
             </p>
           )
         ) : (

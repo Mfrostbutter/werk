@@ -3068,3 +3068,216 @@ test('new installs start on "auto", and a saved policy is kept', async () => {
   const saved = await SettingsStore.open(testEnv(fresh));
   assert.equal(saved.toPublic(catalog).policy, 'yolo');
 });
+
+test('profiles default to none, persist, and an unknown or deleted active profile reads as none', async () => {
+  const {SettingsStore, catalog} = await load();
+  const tmp = mkdtempSync(path.join(tmpdir(), 'loop-settings-profiles-'));
+
+  try {
+    const flagged = {...testEnv(tmp), featureFlags: {profiles: true}};
+    const store = await SettingsStore.open(flagged);
+    assert.deepEqual(store.toPublic(catalog).profiles, []);
+    assert.equal(store.toPublic(catalog).activeProfileId, null);
+    assert.equal(store.activeProfile, null);
+
+    const support = {id: 'p1', name: 'Support', mcpServers: ['helpdesk']};
+    const orders = {id: 'p2', name: 'Orders', labels: ['inbox:orders']};
+    store.update({
+      profiles: [support, orders, {id: 'p1', name: 'Duplicate'}],
+      activeProfileId: 'p2',
+    });
+
+    assert.deepEqual(store.toPublic(catalog).profiles, [support, orders]);
+    assert.equal(store.toPublic(catalog).activeProfileId, 'p2');
+    assert.deepEqual(store.activeProfile, orders);
+
+    // An id no profile has is none.
+    store.update({activeProfileId: 'nope'});
+    assert.equal(store.toPublic(catalog).activeProfileId, null);
+    assert.equal(store.activeProfile, null);
+
+    // Deleting the active profile resets it.
+    store.update({activeProfileId: 'p1'});
+    store.update({profiles: [orders]});
+    assert.equal(store.toPublic(catalog).activeProfileId, null);
+    assert.equal(store.activeProfile, null);
+
+    store.update({activeProfileId: 'p2'});
+    await store.flush();
+
+    const reopened = await SettingsStore.open(flagged);
+    assert.deepEqual(reopened.toPublic(catalog).profiles, [orders]);
+    assert.deepEqual(reopened.activeProfile, orders);
+
+    // With the feature off the picked profile is kept but scopes nothing.
+    const off = await SettingsStore.open(testEnv(tmp));
+    assert.equal(off.toPublic(catalog).activeProfileId, 'p2');
+    assert.equal(off.activeProfile, null);
+  } finally {
+    rmSync(tmp, {recursive: true, force: true});
+  }
+});
+
+test('a saved active profile id that no saved profile has, and malformed profiles, are ignored', async () => {
+  const {SettingsStore, catalog} = await load();
+  const tmp = mkdtempSync(path.join(tmpdir(), 'loop-settings-profiles-bad-'));
+
+  try {
+    writeFileSync(
+      path.join(tmp, 'settings.json'),
+      JSON.stringify({
+        version: 5,
+        policy: 'auto',
+        credentials: [],
+        models: [],
+        featureFlags: {profiles: true},
+        profiles: [{id: 'p1', name: 'Support'}, {id: 'p2'}, 'junk'],
+        activeProfileId: 'p2',
+      }),
+    );
+
+    const store = await SettingsStore.open(testEnv(tmp));
+    assert.deepEqual(store.toPublic(catalog).profiles, [
+      {id: 'p1', name: 'Support'},
+    ]);
+
+    assert.equal(store.toPublic(catalog).activeProfileId, null);
+    assert.equal(store.activeProfile, null);
+  } finally {
+    rmSync(tmp, {recursive: true, force: true});
+  }
+});
+
+test('a managed profiles file wins over saved profiles, refuses changes, and is re-read on refresh', async () => {
+  const {SettingsStore, catalog} = await load();
+  const tmp = mkdtempSync(path.join(tmpdir(), 'loop-settings-managed-'));
+  const managedFile = path.join(tmp, 'managed-profiles.json');
+  const orders = {id: 'orders', name: 'Orders', mode: 'operator' as const};
+  const it = {id: 'it', name: 'IT operations'};
+
+  try {
+    const store = await SettingsStore.open(testEnv(tmp));
+    store.update({
+      featureFlags: {profiles: true},
+      profiles: [{id: 'mine', name: 'Mine'}],
+      activeProfileId: 'mine',
+    });
+
+    await store.flush();
+    assert.equal(store.toPublic(catalog).profilesManaged, false);
+    assert.equal(store.toPublic(catalog).profileSwitcher, true);
+
+    // Assigned: the saved profiles and the saved pick no longer count.
+    writeFileSync(
+      managedFile,
+      JSON.stringify({profiles: [orders, it, orders], assigned: 'orders'}),
+    );
+
+    assert.equal(await store.refresh(), true);
+    const view = store.toPublic(catalog);
+    assert.equal(view.profilesManaged, true);
+    assert.equal(view.profileSwitcher, false);
+    assert.deepEqual(view.profiles, [orders, it]);
+    assert.equal(view.activeProfileId, 'orders');
+    assert.deepEqual(store.activeProfile, orders);
+    // Unchanged on disk, so nothing to pick up.
+    assert.equal(await store.refresh(), false);
+
+    for (const update of [
+      {profiles: []},
+      {activeProfileId: null},
+      {activeProfileId: 'it'},
+      {maxSteps: 9, profiles: [it]},
+    ])
+      assert.throws(() => store.update(update), /assigned to this app/);
+
+    assert.notEqual(store.maxSteps, 9);
+    store.update({featureFlags: {profiles: false}});
+    assert.deepEqual(store.activeProfile, orders);
+
+    // With the switcher the person moves between the managed profiles, and nowhere else.
+    writeFileSync(
+      managedFile,
+      JSON.stringify({
+        profiles: [orders, it],
+        assigned: 'orders',
+        switcher: true,
+      }),
+    );
+
+    assert.equal(await store.refresh(), true);
+    assert.equal(store.toPublic(catalog).profileSwitcher, true);
+    assert.equal(store.activeProfileId, 'orders');
+    store.update({activeProfileId: 'it'});
+    assert.deepEqual(store.activeProfile, it);
+    assert.throws(() => store.update({activeProfileId: 'mine'}), /assigned/);
+    assert.throws(() => store.update({activeProfileId: null}), /assigned/);
+    assert.throws(() => store.update({profiles: [it]}), /assigned/);
+    await store.flush();
+
+    // A fresh start reads the file too.
+    const reopened = await SettingsStore.open(testEnv(tmp));
+    assert.equal(reopened.toPublic(catalog).profilesManaged, true);
+    assert.deepEqual(reopened.activeProfile, it);
+
+    // Without the file the person's own profiles are back as they left them.
+    rmSync(managedFile);
+    assert.equal(await store.refresh(), true);
+    assert.equal(store.toPublic(catalog).profilesManaged, false);
+    assert.deepEqual(store.toPublic(catalog).profiles, [
+      {id: 'mine', name: 'Mine'},
+    ]);
+
+    // The flag the person turned off above is theirs again too.
+    store.update({activeProfileId: 'mine'});
+    assert.equal(store.activeProfile, null);
+    store.update({featureFlags: {profiles: true}});
+    assert.equal(store.toPublic(catalog).activeProfileId, 'mine');
+    assert.deepEqual(store.activeProfile, {id: 'mine', name: 'Mine'});
+  } finally {
+    rmSync(tmp, {recursive: true, force: true});
+  }
+});
+
+test('a malformed managed profiles file is ignored with a warning', async () => {
+  const {SettingsStore, catalog} = await load();
+  const {setLogSink} = await import('../src/log.ts');
+  const tmp = mkdtempSync(path.join(tmpdir(), 'loop-settings-managed-bad-'));
+  const warnings: string[] = [];
+  const previous = setLogSink((level, scope, message) => {
+    if (level === 'warn') warnings.push(`[${scope}] ${message}`);
+  });
+
+  try {
+    const bad = [
+      '{not json',
+      JSON.stringify({profiles: [], assigned: 'orders'}),
+      JSON.stringify({profiles: [{id: 'orders', name: 'Orders'}]}),
+      // `assigned` names no profile.
+      JSON.stringify({
+        profiles: [{id: 'orders', name: 'Orders'}],
+        assigned: 'nope',
+      }),
+      JSON.stringify({
+        profiles: [{id: 'orders', name: 'Orders', mode: 'admin'}],
+        assigned: 'orders',
+      }),
+    ];
+
+    for (const [i, text] of bad.entries()) {
+      writeFileSync(path.join(tmp, 'managed-profiles.json'), text);
+      const store = await SettingsStore.open(testEnv(tmp));
+      assert.equal(store.toPublic(catalog).profilesManaged, false, text);
+      assert.deepEqual(store.toPublic(catalog).profiles, []);
+      assert.equal(warnings.length, i + 1, text);
+      assert.match(warnings[i]!, /^\[settings\] managed-profiles\.json/);
+      // Still the person's to change.
+      store.update({profiles: [{id: 'mine', name: 'Mine'}]});
+      await store.flush();
+      rmSync(path.join(tmp, 'settings.json'), {force: true});
+    }
+  } finally {
+    setLogSink(previous);
+    rmSync(tmp, {recursive: true, force: true});
+  }
+});

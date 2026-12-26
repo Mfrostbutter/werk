@@ -13,6 +13,13 @@ export interface ToolProvider {
   tools: Tools;
   /** Only these tools and instructions are shared with subagents, including read-only ones. */
   subagent?: Pick<ToolProvider, 'tools' | 'sections'>;
+  /**
+   * When true, the context says nothing of where the session works: no folder path, file list, git status, platform,
+   * sandbox or project instruction files, and no notes about changed files. Only the date is left of the environment.
+   */
+  omitWorkspace?: boolean;
+  /** Leaves out the core built-in file and command tools (an operator profile). */
+  omitBuiltins?: boolean;
   /** Loaded only when the model looks them up in the tool catalog. */
   deferred?: ToolNamespace[];
   /**
@@ -78,10 +85,14 @@ export function mergeProviders(...parts: ToolProvider[]): ToolProvider {
 
   const notes = parts.flatMap(p => p.notes ?? []);
   const watchers = parts.flatMap(p => (p.onChange ? [p.onChange] : []));
+  const omitWorkspace = parts.some(p => p.omitWorkspace);
+  const omitBuiltins = parts.some(p => p.omitBuiltins);
 
   return {
     tools: Object.assign({}, ...parts.map(p => p.tools)),
     ...(subagents.length ? {subagent: mergeProviders(...subagents)} : {}),
+    ...(omitWorkspace ? {omitWorkspace: true} : {}),
+    ...(omitBuiltins ? {omitBuiltins: true} : {}),
     ...(deferred.length ? {deferred} : {}),
     ...(liveDeferreds.length
       ? {liveDeferred: () => liveDeferreds.flatMap(fn => fn())}
@@ -116,7 +127,7 @@ export function assembleTools(
     ? catalogTools(provider.deferred ?? [], provider.liveDeferred)
     : {};
 
-  const sets = [provider.tools, catalog, builtins];
+  const sets = [provider.tools, catalog, provider.omitBuiltins ? {} : builtins];
 
   const dupes = clashes(sets);
   if (dupes.length) throw new ToolNameClash(dupes);

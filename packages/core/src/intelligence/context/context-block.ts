@@ -51,13 +51,39 @@ export interface ContextInputs {
   namespaces?: readonly CatalogEntry[];
   /** The thread's commands running in the background; listed so the agent always has their ids. */
   jobs?: readonly Job[];
+  /** Leaves out everything about the workspace and the machine: only the date and the sections are told. */
+  omitWorkspace?: boolean;
 }
 
 /** The context as it stands. Snapshots are only gathered when asked for, since they take a moment (git). */
 export async function buildContext(
-  {sandbox, policy, sections = [], namespaces, jobs = []}: ContextInputs,
+  {
+    sandbox,
+    policy,
+    sections = [],
+    namespaces,
+    jobs = [],
+    omitWorkspace = false,
+  }: ContextInputs,
   {snapshots}: {snapshots: boolean},
 ): Promise<ContextSection[]> {
+  const today = `- Today's date: ${new Date().toLocaleDateString('en-US', {weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'})}`;
+
+  // No folder is read: its path, files, git state and instruction files stay out of the context.
+  if (omitWorkspace) {
+    const out: ContextSection[] = [{title: TITLES.environment, body: today}];
+    await pushSections(out, sections);
+
+    if (namespaces)
+      out.push({
+        title: TITLES.catalog,
+        body: catalogContext(namespaces),
+        kind: 'mcp',
+      });
+
+    return out;
+  }
+
   const mounts = sandbox.mounts;
   const multi = mounts.length > 1;
   const folders = await Promise.all(
@@ -92,7 +118,7 @@ export async function buildContext(
   const environment = `${workspace}
 - Sandbox: ${sandbox.description}
 - Approval policy: ${policy}${policy === 'read-only' ? ' (file writes and non-read-only commands will be rejected)' : ''}
-- Today's date: ${new Date().toLocaleDateString('en-US', {weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'})}`;
+${today}`;
 
   const out: ContextSection[] = [
     {title: TITLES.environment, body: environment},
@@ -116,23 +142,7 @@ export async function buildContext(
     }
   }
 
-  const bodies = await Promise.all(
-    sections.map(s => (s.refreshContext ? s.refreshContext() : s.context)),
-  );
-
-  sections.forEach((s, i) => {
-    const body = bodies[i];
-    if (!body) return;
-    const kind =
-      s.slot === 'skills' ? 'skills' : s.slot === 'mcp' ? 'mcp' : undefined;
-
-    out.push({
-      title: s.title,
-      body,
-      ...(s.own ? {own: true} : {}),
-      ...(kind ? {kind} : {}),
-    });
-  });
+  await pushSections(out, sections);
 
   if (namespaces)
     out.push({
@@ -161,6 +171,30 @@ export async function buildContext(
     });
 
   return out;
+}
+
+/** Adds what the tool providers say of themselves, in their order. */
+async function pushSections(
+  out: ContextSection[],
+  sections: readonly PromptSection[],
+): Promise<void> {
+  const bodies = await Promise.all(
+    sections.map(s => (s.refreshContext ? s.refreshContext() : s.context)),
+  );
+
+  sections.forEach((s, i) => {
+    const body = bodies[i];
+    if (!body) return;
+    const kind =
+      s.slot === 'skills' ? 'skills' : s.slot === 'mcp' ? 'mcp' : undefined;
+
+    out.push({
+      title: s.title,
+      body,
+      ...(s.own ? {own: true} : {}),
+      ...(kind ? {kind} : {}),
+    });
+  });
 }
 
 const render = (s: {title: string; body: string}) => `# ${s.title}\n${s.body}`;

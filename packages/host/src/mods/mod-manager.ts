@@ -154,6 +154,7 @@ import type {
   ModThreadPromptContext,
   ModToolDef,
   ModTriggerEmitInput,
+  ModProfileInfo,
   ModMenuDef,
   ModThreadOwner,
   ModWorkspaceDir,
@@ -218,6 +219,8 @@ export interface ModManagerDeps {
   ): string;
   workspaces?(): ModWorkspaceInfo[];
   threads?(workspaceId?: string): ModThreadInfo[];
+  /** The profile the user works under, or null without one. */
+  activeProfile?(): ModProfileInfo | null;
   allBots(): ModBotInfo[];
   getBot(id: string): ModBotInfo | undefined;
   botOfThread(threadId: string): ModBotInfo | undefined;
@@ -285,6 +288,9 @@ interface ActiveMod {
   botEventHandlers: Set<(event: BotModEvent) => void | Promise<void>>;
   mcpChangeHandlers: Set<() => void | Promise<void>>;
   taskChangeHandlers: Set<() => void | Promise<void>>;
+  profileChangeHandlers: Set<
+    (profile: ModProfileInfo | null) => void | Promise<void>
+  >;
   settingChangeHandlers: Set<
     (
       changed: Record<string, ModSettingValue | undefined>,
@@ -3376,6 +3382,18 @@ export class ModManager {
     }
   }
 
+  /** Notifies active mods when the user switches profile or edits the active one. */
+  onProfileChanged(): void {
+    if (this.store.paused) return;
+    const profile = this.deps.activeProfile?.() ?? null;
+
+    for (const [modId, active] of this.active) {
+      for (const fn of active.profileChangeHandlers) {
+        this.runSafe(modId, active, fn, () => fn(profile));
+      }
+    }
+  }
+
   /**
    * Collects prompt additions from active mods for a bot's system context, plus whether any mod
    * gives this bot an external messaging channel (so Loop drops the "only in this app" limit).
@@ -4851,7 +4869,7 @@ export class ModManager {
           const message = cleanPlainText(
             raw.message,
             'ui.pick: message',
-            600,
+            2000,
             false,
           );
 
@@ -4896,7 +4914,17 @@ export class ModManager {
               false,
             );
 
-            return {value, label, ...(description ? {description} : {})};
+            const tone =
+              opt.tone === 'primary' || opt.tone === 'plain'
+                ? opt.tone
+                : undefined;
+
+            return {
+              value,
+              label,
+              ...(description ? {description} : {}),
+              ...(tone ? {tone} : {}),
+            };
           });
 
           const res = await this.requestPrompt(modId, active, 'pick', id => ({
@@ -5010,6 +5038,14 @@ export class ModManager {
           active.workspaceEnabledChangeHandlers.add(fn);
 
           return () => active.workspaceEnabledChangeHandlers.delete(fn);
+        },
+      },
+      profile: {
+        active: () => this.deps.activeProfile?.() ?? null,
+        onChange: fn => {
+          active.profileChangeHandlers.add(fn);
+
+          return () => active.profileChangeHandlers.delete(fn);
         },
       },
       mcp: createModMcpApi({
@@ -5257,6 +5293,7 @@ export class ModManager {
         botEventHandlers: new Set(),
         mcpChangeHandlers: new Set(),
         taskChangeHandlers: new Set(),
+        profileChangeHandlers: new Set(),
         settingChangeHandlers: new Set(),
         workspaceEnabledChangeHandlers: new Set(),
         botPromptExtenders: new Set(),
@@ -5344,6 +5381,7 @@ export class ModManager {
     active.botEventHandlers.clear();
     active.mcpChangeHandlers.clear();
     active.taskChangeHandlers.clear();
+    active.profileChangeHandlers.clear();
     active.settingChangeHandlers.clear();
     active.workspaceEnabledChangeHandlers.clear();
     active.botPromptExtenders.clear();

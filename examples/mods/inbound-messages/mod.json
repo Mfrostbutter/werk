@@ -41,7 +41,7 @@
       "key": "channels",
       "type": "string",
       "label": "Channels",
-      "description": "Comma-separated channel names a sender may post to. A message without a channel goes to review.",
+      "description": "Comma-separated channel names a sender may post to. No channel means review. Write group/name, e.g. orders-desk/approvals, to list channels under a group heading; the group name alone covers all of them elsewhere.",
       "default": "urgent,review"
     },
     {
@@ -50,6 +50,20 @@
       "label": "Pop-up channels",
       "description": "Channels that raise a pop-up. The others wait quietly in the inbox.",
       "default": "urgent"
+    },
+    {
+      "key": "urgentChannels",
+      "type": "string",
+      "label": "Urgent channels",
+      "description": "Channels shown as urgent: a red tag and a red count. Keep this short; a pop-up channel does not have to be urgent.",
+      "default": "urgent"
+    },
+    {
+      "key": "audiences",
+      "type": "string",
+      "label": "Bot audiences",
+      "description": "Which bot sees which channels, e.g. Desk=orders; IT ops=urgent,review. A listed bot receives its channels' messages and its tools see only those. A bot not listed sees nothing. Your own chats see everything.",
+      "default": ""
     },
     {
       "key": "bot",

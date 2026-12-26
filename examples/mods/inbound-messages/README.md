@@ -11,6 +11,8 @@ A Werk mod that lets an outside system, such as an n8n workflow, post a message 
 - A request nobody answers closes as `expired` and the sender is told. Expired is never treated as approved.
 - Optionally hands each message to a named bot as well.
 - Gives the chat agent three tools: `list_inbox` and `read_message` (read-only) and `archive_message`. The agent cannot answer a request, and a delete it starts still needs the person's confirmation.
+- Channels can belong to a bot. The `audiences` setting maps a bot to its channels (`Desk=orders; IT ops=urgent,review`): that bot receives those messages, and the inbox tools it calls see only those channels. A bot that is not listed sees nothing; the person's own chats see everything. This is the role scoping: one department's operator bot cannot read another department's requests.
+- Channels can belong to a profile. Where Werk has profiles (the fork's `profiles` feature), the active profile's `inbox:<channel>` labels decide what the person sees: the Inbox page, the waiting count, pop-ups, the tools their chats call, and which requests they can answer. `inbox:*` shows everything, a profile with no inbox label shows nothing, and no active profile behaves as before. On a Werk without profiles nothing changes.
 - The Inbox page lists every message; open a row to read it. Closed messages can be archived, which moves them out of the main list. An archived message can be restored to the main list, one at a time or all at once. Every delete, by the person or by the agent, asks the person to confirm first. Closed messages are also removed automatically after the retention period (default 30 days). Requests still waiting are never archived or deleted.
 
 ## Install

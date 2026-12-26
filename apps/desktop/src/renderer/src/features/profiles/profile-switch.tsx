@@ -60,7 +60,7 @@ export function ProfileSwitch({
             type="button"
             aria-label={`Profile: ${label}`}
             title={`Profile: ${label}`}
-            className="mb-1 flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-(--radius-xs) px-2 text-[11px] font-medium text-ink transition-colors duration-(--duration-fast) hover:bg-hairline-soft"
+            className="mb-1 flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-(--radius-xs) px-2 text-[11px] font-medium text-ink transition-colors duration-(--duration-fast) hover:bg-floor-hover"
           />
         }
       >

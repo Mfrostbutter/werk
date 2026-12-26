@@ -6,6 +6,8 @@ import {useEffect, useState} from 'react';
 
 import {host} from '@/lib/host';
 
+import {operatorMode} from './operator-mode';
+
 // Kept across mounts so pages using these hooks render their rows on the first frame instead of jumping once IPC returns.
 let cachedSettings: AppSettings | null = null;
 let cachedProviders: ProviderSummary[] = [];
@@ -25,6 +27,11 @@ export function useSettings(): AppSettings | null {
   }, []);
 
   return settings;
+}
+
+/** Whether the active profile is an operator's, so the coding parts of the app are hidden. */
+export function useOperatorMode(): boolean {
+  return operatorMode(useSettings());
 }
 
 /** The providers n8n Werk can save a key for. */

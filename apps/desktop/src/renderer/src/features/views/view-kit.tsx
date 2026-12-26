@@ -593,16 +593,24 @@ export function Footer({
 export function RowAct({
   children,
   external,
+  plain,
   onClick,
 }: {
   children: ReactNode;
   external?: boolean;
+  /** Outlined, for a secondary action such as one on a closed row. */
+  plain?: boolean;
   onClick?: () => void;
 }) {
   return (
     <button
       type="button"
-      className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-[6px] border border-primary bg-primary px-2 text-[11px] font-medium text-primary-foreground transition-all hover:bg-primary/85"
+      className={cn(
+        'inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-[6px] border px-2 text-[11px] font-medium transition-all',
+        plain
+          ? 'border-hairline-strong bg-transparent text-muted-ink hover:text-ink'
+          : 'border-primary bg-primary text-primary-foreground hover:bg-primary/85',
+      )}
       onClick={e => {
         e.stopPropagation();
         onClick?.();

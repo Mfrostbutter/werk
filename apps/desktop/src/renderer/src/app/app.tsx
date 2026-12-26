@@ -181,11 +181,14 @@ import {
   type TabDrag,
   usePaneLayout,
 } from '@/features/panes';
+import {ProfileSwitch} from '@/features/profiles';
+import {profilePickerModels} from '@/features/profiles/profile-form';
 import type {ProjectTabId} from '@/features/projects';
 import {ScratchpadNav, useScratchpad} from '@/features/scratchpad';
 import {
   SETTINGS_TABS,
   type SettingsTabId,
+  useOperatorMode,
   useSettingsTabs,
 } from '@/features/settings';
 import {
@@ -193,6 +196,10 @@ import {
   subscriptionLabel,
   subscriptionProviderFor,
 } from '@/features/settings/credential-state';
+import {
+  chatHomeProject,
+  railPageAllowed,
+} from '@/features/settings/operator-mode';
 import {tabToOpen} from '@/features/settings/shown-tabs';
 import {
   BotsSection,
@@ -367,9 +374,38 @@ import {coverOf, frontCover, type ThreadPage, useView} from './use-view';
 import {useWebLinkOpener} from './use-web-link-opener';
 import {DesktopDragBar, Navigation, WindowBar} from './window-bar';
 
-function paletteNames(projects: Project[]) {
+/**
+ * Opens a new chat in the place an operator's chats start: the Personal workspace, made by the host when it isn't
+ * there yet. False when there is none and this window can't ask for one (no local host).
+ */
+async function openChatHome(
+  projects: readonly Project[],
+  canCreate: boolean,
+): Promise<boolean> {
+  const home = chatHomeProject(projects);
+
+  if (home) {
+    await host.newThread(home.id, null, 'local');
+
+    return true;
+  }
+
+  if (!canCreate) return false;
+  await host.createPersonalProject();
+
+  return true;
+}
+
+function paletteNames(projects: Project[], operator = false) {
   const byId = new Map(projects.map(p => [p.id, p]));
   const branches = new Map<string, string>();
+
+  // An operator's threads name no workspace, branch or worktree.
+  if (operator)
+    return {
+      projectName: (): string | undefined => 'Chats',
+      placeName: (): string | undefined => undefined,
+    };
 
   return {
     projectName: (id: string) => byId.get(id)?.name,
@@ -461,14 +497,19 @@ export function App() {
   );
 
   const boardOn = useFeatureFlag('board');
-  const voiceControlOn = useFeatureFlag('voiceControl');
+  const voiceFlagOn = useFeatureFlag('voiceControl');
   const modsOn = useFeatureFlag('mods');
   const projectsOn = useFeatureFlag('projects');
+  // An operator profile hides the coding parts of the app: terminal, files, changes, pickers and bot creation.
+  const operator = useOperatorMode();
+  // Voice control acts on files, terminals and workspaces, so an operator has none.
+  const voiceControlOn = voiceFlagOn && !operator;
   // A tab whose feature flag is off (e.g. Cloud, opened from an old error) shows Feature flags, where it's turned on.
+  // An operator has no Feature flags tab, so a hidden tab opens Editor instead.
   const settingsTab = tabToOpen<SettingsTabId>(
     storedSettingsTab,
     useSettingsTabs(),
-    'flags',
+    operator ? 'editor' : 'flags',
   );
 
   const showingMods =
@@ -737,6 +778,18 @@ export function App() {
       }
     },
   });
+
+  // The models the active profile lists, for the composer's picker; undefined when it lists none.
+  const heldModels = useMemo(
+    () =>
+      settings?.featureFlags.profiles
+        ? profilePickerModels(
+            settings.profiles.find(p => p.id === settings.activeProfileId),
+            settings.models,
+          )
+        : undefined,
+    [settings],
+  );
 
   useArchiveWorkspace(workspace);
 
@@ -1046,7 +1099,7 @@ export function App() {
     where.localOnCloud && !(projectId && botProjectIds.has(projectId));
 
   // Terminals for this checkout: on the cloud machine from any app, on this computer only in the desktop app.
-  const shells = readOnlyLocal ? null : terminals(placement);
+  const shells = readOnlyLocal || operator ? null : terminals(placement);
 
   // The path and quick-open switcher name the main checkout's branch, on this computer or the cloud machine;
   // also read when a worktree is open (when the project has local worktrees) so ⌘P knows the main checkout's branch name.
@@ -1122,6 +1175,7 @@ export function App() {
     activeModRailForPanels
       ? {modId: activeModRailForPanels.modId, id: activeModRailForPanels.id}
       : null,
+    operator,
   );
 
   const activePanelTab = resolvePanelTab(panelTab, shownPanelTabs);
@@ -1506,6 +1560,38 @@ export function App() {
   const showingThreadArea =
     Boolean(currentProject) && !front && !overviewOpen && !boardOpen;
 
+  // An operator has no button for Bots, Tasks, Memory or Scratchpad and no workspace to edit: one left open closes.
+  const railPage = rail?.page;
+  useEffect(() => {
+    if (!operator) return;
+    if (railPage && !railPageAllowed(railPage, true))
+      dispatch({type: 'uncover', kind: 'rail'});
+    if (editor) dispatch({type: 'uncover', kind: 'project'});
+  }, [operator, railPage, editor, dispatch]);
+
+  // With no workspace open, or a workspace's Overview or Board, an operator is taken to a new chat in the one place
+  // chats start. Tried once per such state, so a host that can't make the place isn't asked in a loop.
+  const needsChatHome =
+    operator &&
+    Boolean(workspace && session) &&
+    (!currentProject || overviewOpen || boardOpen);
+
+  const chatHomeAsked = useRef(false);
+  const workspaceProjects = workspace?.projects;
+  useEffect(() => {
+    if (!needsChatHome) {
+      chatHomeAsked.current = false;
+
+      return;
+    }
+
+    if (chatHomeAsked.current || !workspaceProjects) return;
+    chatHomeAsked.current = true;
+    void openChatHome(workspaceProjects, Boolean(local)).catch((err: unknown) =>
+      console.error(err),
+    );
+  }, [needsChatHome, workspaceProjects, local]);
+
   useEffect(() => {
     if (!details && !showingThreadArea) return;
 
@@ -1589,42 +1675,44 @@ export function App() {
       },
       // A project file opens shown in the file tree; a cloud thread has no tree, so its tab names the path as given. A
       // folder's tab says it's a folder and where its files are, and the right panel opens on the tree with it open.
-      openFile: threadId
-        ? (path, split, line) => {
-            const show = (id: string) => {
-              if (line) revealFileLine(id, line);
-              if (split) openInSplit(id, split);
-              else setActiveTabId(id);
-            };
+      // An operator has no editor: a file link in a chat does nothing.
+      openFile:
+        threadId && !operator
+          ? (path, split, line) => {
+              const show = (id: string) => {
+                if (line) revealFileLine(id, line);
+                if (split) openInSplit(id, split);
+                else setActiveTabId(id);
+              };
 
-            if (cloudThread) {
-              show(openFileTab(path));
+              if (cloudThread) {
+                show(openFileTab(path));
 
-              return;
+                return;
+              }
+
+              void host.findFile(path).then(
+                found => {
+                  if (found?.dir) {
+                    const dir = `${found.folder}/${found.relative}`;
+                    setPanelOpen(true);
+                    setPanelTab('files');
+                    revealPath(dir, true);
+                    show(openFileTab(dir));
+
+                    return;
+                  }
+
+                  show(
+                    found
+                      ? openProjectFile(`${found.folder}/${found.relative}`)
+                      : openFileTab(path),
+                  );
+                },
+                () => show(openFileTab(path)),
+              );
             }
-
-            void host.findFile(path).then(
-              found => {
-                if (found?.dir) {
-                  const dir = `${found.folder}/${found.relative}`;
-                  setPanelOpen(true);
-                  setPanelTab('files');
-                  revealPath(dir, true);
-                  show(openFileTab(dir));
-
-                  return;
-                }
-
-                show(
-                  found
-                    ? openProjectFile(`${found.folder}/${found.relative}`)
-                    : openFileTab(path),
-                );
-              },
-              () => show(openFileTab(path)),
-            );
-          }
-        : undefined,
+          : undefined,
       openCommand: threadId
         ? (callId, command, split) => {
             const id = openCommandTab(callId, command);
@@ -1642,6 +1730,7 @@ export function App() {
     }),
     [
       threadId,
+      operator,
       artifacts,
       isMobile,
       draft,
@@ -1957,7 +2046,7 @@ export function App() {
   ];
 
   // Cmd+P opens a file by name, whenever a project is open.
-  const canQuickOpen = Boolean(explorerKey);
+  const canQuickOpen = Boolean(explorerKey) && !operator;
 
   // Read by the shortcuts once they're set up below; assigned each render with what's on screen then.
   const keys = useRef<{
@@ -2808,9 +2897,11 @@ export function App() {
   const modRailHasRightPanels =
     showingModPage && Boolean(activeModRailPage) && shownPanelTabs.length > 0;
 
+  // An operator's panel holds mod panels only, so it opens when there is one to show.
   const panelAllowed =
     ((showingThreadArea || (mainKind === 'overview' && Boolean(details))) &&
-      !openBotOf) ||
+      !openBotOf &&
+      (!operator || shownPanelTabs.length > 0)) ||
     modRailHasRightPanels;
 
   // Its panel lists the requests it handed other bots instead.
@@ -2964,7 +3055,7 @@ export function App() {
   };
 
   // What the rail marks: the page in front, else what the workspace column lists.
-  const railView: RailView = activeModRailPage
+  const builderRailView: RailView = activeModRailPage
     ? {
         kind: 'mod',
         modId: activeModRailPage.modId,
@@ -2985,6 +3076,13 @@ export function App() {
           : column.section.kind === 'home'
             ? {kind: 'home'}
             : {kind: 'project', projectId: column.section.projectId};
+
+  // An operator's rail has no workspaces or Bots to mark: the chats are.
+  const railView: RailView =
+    operator &&
+    (builderRailView.kind === 'project' || builderRailView.kind === 'bots')
+      ? {kind: 'home'}
+      : builderRailView;
 
   const openHub = (next: HubView) => {
     dispatch({type: 'cover', cover: {kind: 'hub', hub: next}});
@@ -3185,7 +3283,7 @@ export function App() {
             selectedBotId={showingBots ? null : (pickedBot?.id ?? null)}
             onSelectOverview={openBotsOverview}
             onSelectBot={openBotFromRail}
-            onNewBot={openNewBotFromRail}
+            onNewBot={operator ? undefined : openNewBotFromRail}
             onBotSettings={openEditBotFromRail}
             onToggleBotMute={toggleBotMute}
             onDeleteBot={deleteBot}
@@ -3418,7 +3516,24 @@ export function App() {
     );
   };
 
-  const newThread = (targetProjectId?: string) => startThread(targetProjectId);
+  // An operator's new chat always starts in the one place chats do, whatever is open.
+  const newThread = (targetProjectId?: string) => {
+    if (!operator || workspace.local === false)
+      return startThread(targetProjectId);
+
+    dispatch({type: 'to-thread'});
+    void openChatHome(listedWorkspace.projects, Boolean(local))
+      .then(opened => {
+        if (!opened) startThread(targetProjectId);
+      })
+      .catch(err =>
+        showNotice({
+          tone: 'error',
+          title: "Couldn't open the chat",
+          lines: [ipcErrorMessage(err)],
+        }),
+      );
+  };
 
   /**
    * Changes where the blank thread on screen starts: a worktree, or the main checkout for null, `fresh` when that page
@@ -3568,7 +3683,7 @@ export function App() {
   keys.current = {
     modContext: () => modContext,
     newWorktree: () => {
-      if (!project || !canNewWorktree(project.id)) return;
+      if (operator || !project || !canNewWorktree(project.id)) return;
       dispatch({type: 'to-thread'});
       requestNewWorktree(project.id);
     },
@@ -3597,7 +3712,7 @@ export function App() {
     // Cmd+N starts a new thread in the open one's project, from wherever the user is: on its branch or worktree, or in
     // a new worktree when Settings says so.
     newThread: () => {
-      if (listedWorkspace.projects.length > 0) newThread();
+      if (operator || listedWorkspace.projects.length > 0) newThread();
     },
     // Cmd+Shift+N starts a sub-thread under the open thread when it can take one.
     newSubThread: () => {
@@ -3638,7 +3753,7 @@ export function App() {
     },
     // Cmd+T opens the new-artefact tab, from the chat or any other tab.
     newTab: () => {
-      if (!showingStrip) return;
+      if (!showingStrip || operator) return;
       const pane =
         showingNewArtifactInOtherPane && !showingTab && newArtifactPane
           ? newArtifactPane.id
@@ -3647,7 +3762,9 @@ export function App() {
       newArtifactIn(pane);
     },
     // Cmd+D (right) and Cmd+Shift+D (down) split the focused pane and open the new-artefact page in it.
-    split: edge => splitNewArtifact(edge),
+    split: edge => {
+      if (!operator) splitNewArtifact(edge);
+    },
     // Cmd+, opens Settings on the tab it was last left on, from wherever the user is.
     settings: () => openSettings(),
     cycleTab: step => {
@@ -3658,7 +3775,7 @@ export function App() {
     nextNeedy: openNextNeedy,
     pickWorkspace: n => {
       const target = listedWorkspace.projects[n - 1];
-      if (!target) return;
+      if (!target || operator) return;
       column.openProject(target.id);
       dispatch({type: 'leave'});
     },
@@ -3713,8 +3830,9 @@ export function App() {
     return message;
   };
 
+  // An operator's composer names no folder, branch or cost.
   const workspaceLine =
-    project && !openBotOf ? (
+    project && !openBotOf && !operator ? (
       <WorkspaceLine
         project={project}
         sourceNames={sourceNames}
@@ -3904,10 +4022,13 @@ export function App() {
         onStop={stop}
         left={
           openBotOf ? undefined : (
+            // An operator gets no approval or network pickers; a profile that lists models offers only those.
             <ComposerControls
               settings={settings}
               session={session}
               onSettings={setSettings}
+              held={heldModels}
+              plain={operator}
               openModelSignal={modelPickerTick}
               onAddModel={() => {
                 setSettingsTab('models');
@@ -4078,7 +4199,7 @@ export function App() {
       threadEffort: openThreadId ? session.threadEffort : null,
       threads: workspace?.threads ?? [],
       currentThreadId: session.threadId ?? null,
-      ...paletteNames(workspace.projects),
+      ...paletteNames(workspace.projects, operator),
       projects: workspace?.projects.filter(p => !botProjectIds.has(p.id)),
       currentProjectId: project?.id ?? null,
       switchProject: id => {
@@ -4086,25 +4207,29 @@ export function App() {
         toThread();
         void host.newThread(id).catch((err: unknown) => console.error(err));
       },
-      files: explorerKey
-        ? {
-            open: path => {
-              toThread();
-              setActiveTabId(openProjectFile(path));
-            },
-            show: dir => {
-              toThread();
-              showFiles(dir);
-            },
-            create: () => {
-              toThread();
-              showFiles();
-              setAskNewFile(true);
-            },
-          }
-        : undefined,
+      // An operator has no file tree, changes or worktrees to open.
+      files:
+        explorerKey && !operator
+          ? {
+              open: path => {
+                toThread();
+                setActiveTabId(openProjectFile(path));
+              },
+              show: dir => {
+                toThread();
+                showFiles(dir);
+              },
+              create: () => {
+                toThread();
+                showFiles();
+                setAskNewFile(true);
+              },
+            }
+          : undefined,
       openChanges:
-        session.threadId && (changes.length > 0 || branchChanges.length > 0)
+        session.threadId &&
+        !operator &&
+        (changes.length > 0 || branchChanges.length > 0)
           ? () => {
               toThread();
               openChanges();
@@ -4147,14 +4272,14 @@ export function App() {
           : undefined,
       nextNeedy: needy.next ? openNextNeedy : undefined,
       newWorktree:
-        project && canNewWorktree(project.id)
+        project && !operator && canNewWorktree(project.id)
           ? () => {
               toThread();
               requestNewWorktree(project.id);
             }
           : undefined,
       manageWorktrees:
-        project && canManageWorktrees(project.id)
+        project && !operator && canManageWorktrees(project.id)
           ? () => {
               toThread();
               requestManageWorktrees(project.id);
@@ -6519,7 +6644,7 @@ export function App() {
           actionsOf={tabActionsOf(pane)}
           onChat={toChat}
           onSelect={selectTab}
-          onNewArtifact={() => newArtifactIn(pane.id)}
+          onNewArtifact={operator ? undefined : () => newArtifactIn(pane.id)}
           onRename={(id, title) =>
             void shells
               ?.renameTab(place, id, title)
@@ -6723,7 +6848,7 @@ export function App() {
                   botThreads={botThreads}
                   botWaitingMap={botWaitingMap}
                   onSelectBot={openBotFromRail}
-                  onNewBot={openNewBotFromRail}
+                  onNewBot={operator ? undefined : openNewBotFromRail}
                   onEditBot={openEditBotFromRail}
                   onToggleBotMute={toggleBotMute}
                   onDeleteBot={deleteBot}
@@ -7027,7 +7152,7 @@ export function App() {
                     botThreads={botThreads}
                     openBotOf={openBotOf}
                     memoryPendingCount={memory.pending.length}
-                    usageTotalLabel={usageTotalLabel}
+                    usageTotalLabel={operator ? null : usageTotalLabel}
                     showSettings={showSettings && !railNav}
                     settingsTab={settingsTab}
                     onSettingsTab={t => {
@@ -7051,7 +7176,11 @@ export function App() {
                     onNewProject={() => openProject(null)}
                     onEditProject={openProject}
                     onOpenBot={openBot}
-                    onNewBot={() => openHub({page: 'bot', id: null})}
+                    onNewBot={
+                      operator
+                        ? undefined
+                        : () => openHub({page: 'bot', id: null})
+                    }
                     onBotSettings={bot => openHub({page: 'bot', id: bot.id})}
                     onOpenMemory={openMemory}
                     onOpenScratchpad={openScratchpad}
@@ -7073,9 +7202,15 @@ export function App() {
                     onOpenContext={() => openPage({kind: 'context'})}
                     artifacts={artifacts}
                     onOpenArtifact={at => setActiveTabId(openArtifactTab(at))}
-                    changesCount={readOnlyLocal ? 0 : changes.length}
+                    changesCount={
+                      readOnlyLocal || operator ? 0 : changes.length
+                    }
                     conflictsCount={
-                      readOnlyLocal ? 0 : conflicts.active ? conflicts.count : 0
+                      readOnlyLocal || operator
+                        ? 0
+                        : conflicts.active
+                          ? conflicts.count
+                          : 0
                     }
                     panelAllowed={panelAllowed && !readOnlyLocal}
                     shownPanelTabs={shownPanelTabs}
@@ -7130,16 +7265,20 @@ export function App() {
                   panelDock={panelDrawnDock}
                   voiceActive={voiceControlOn ? voice.active : undefined}
                   onToggleVoice={voiceControlOn ? voice.toggle : undefined}
+                  feedback={!operator}
                   onTogglePanel={
-                    panelAllowed
-                      ? () => setPanelOpen(open => !open)
-                      : requestsAllowed
-                        ? () => setRequestsOpen(open => !open)
-                        : todoPanelAllowed
-                          ? () => todos.setInspectorOpen(open => !open)
-                          : modPanelAllowed
-                            ? () => mods.setInspectorOpen(open => !open)
-                            : undefined
+                    // An operator gets no panel toggle; one a mod opened can still be closed with it.
+                    operator && !rightOpen
+                      ? undefined
+                      : panelAllowed
+                        ? () => setPanelOpen(open => !open)
+                        : requestsAllowed
+                          ? () => setRequestsOpen(open => !open)
+                          : todoPanelAllowed
+                            ? () => todos.setInspectorOpen(open => !open)
+                            : modPanelAllowed
+                              ? () => mods.setInspectorOpen(open => !open)
+                              : undefined
                   }
                 >
                   <Titlebar
@@ -7235,7 +7374,7 @@ export function App() {
                           // A bot keeps its one conversation: no new thread beside it, and it can't be archived.
                           onNewThread={openBotOf ? undefined : newThread}
                           boardStages={
-                            !boardOn || openBotOf || !project
+                            !boardOn || openBotOf || !project || operator
                               ? undefined
                               : projectBoardStages(project.board)
                           }
@@ -7246,7 +7385,7 @@ export function App() {
                             openBotOf ? null : {status: thread?.status}
                           }
                           onViewArchived={
-                            project
+                            project && !operator
                               ? () => void host.openOverview(project.id)
                               : undefined
                           }
@@ -7266,12 +7405,14 @@ export function App() {
                     }
                     showingUsage={showingUsage}
                     onNewThread={newThread}
+                    chats={operator}
                   />
                 </WindowBar>
                 {/* Sidebar and page are one card on the floor: rounded on the outside, split only by the sidebar's hairline. Each
         half has the card's edge shadow, clipped off on the side where they meet so the seam doesn't stack three lines. */}
                 <div className="flex min-h-0 flex-1 [background:var(--color-floor)]">
                   <AppRail
+                    operator={operator}
                     view={railView}
                     projects={listedWorkspace.projects}
                     threadsByProject={threadsByProject}
@@ -7340,6 +7481,7 @@ export function App() {
                     />
                     <Sidebar
                       workspace={sidebarWorkspace}
+                      chats={operator}
                       section={column.section}
                       currentProjectId={workspace.activeProjectId}
                       onNewThread={newThread}
@@ -7360,8 +7502,10 @@ export function App() {
                           waitingMap={botWaitingMap}
                           activeBotId={pickedBot?.id ?? null}
                           onSelectBot={openBot}
-                          onNewBot={draft =>
-                            openHub({page: 'bot', id: null, draft})
+                          onNewBot={
+                            operator
+                              ? undefined
+                              : draft => openHub({page: 'bot', id: null, draft})
                           }
                           onBotSettings={bot =>
                             openHub({page: 'bot', id: bot.id})
@@ -7382,18 +7526,25 @@ export function App() {
                       onProjectTab={selectProjectTab}
                       onCloseProject={closeProject}
                       usage={
-                        <UsageCard
-                          entries={usage.entries}
-                          active={showingUsage}
-                          // The card toggles: open the page, or fold it back to where the user was.
-                          onOpen={() =>
-                            dispatch(
-                              showingUsage
-                                ? {type: 'uncover', kind: 'usage'}
-                                : {type: 'cover', cover: {kind: 'usage'}},
-                            )
-                          }
-                        />
+                        <>
+                          <ProfileSwitch
+                            onManage={() => openSettings('profiles')}
+                          />
+                          {!operator && (
+                            <UsageCard
+                              entries={usage.entries}
+                              active={showingUsage}
+                              // The card toggles: open the page, or fold it back to where the user was.
+                              onOpen={() =>
+                                dispatch(
+                                  showingUsage
+                                    ? {type: 'uncover', kind: 'usage'}
+                                    : {type: 'cover', cover: {kind: 'usage'}},
+                                )
+                              }
+                            />
+                          )}
+                        </>
                       }
                       onOpenThread={() => {
                         dispatch({type: 'uncover', kind: 'usage'});
@@ -7626,7 +7777,7 @@ export function App() {
                         excludeIds: localIds,
                       });
 
-                      const names = paletteNames(workspace.projects);
+                      const names = paletteNames(workspace.projects, operator);
 
                       return found.map(t =>
                         threadSearchCommand(t, {

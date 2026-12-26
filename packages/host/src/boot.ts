@@ -35,6 +35,7 @@ export const HOST_FLAG_DEFAULTS: Record<FeatureFlagId, boolean> = {
   voiceControl: false,
   mods: true,
   projects: false,
+  profiles: false,
 };
 
 /** How long after boot the turns an update's restart cut off are continued. */

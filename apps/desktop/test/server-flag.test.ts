@@ -25,6 +25,7 @@ test('the desktop starts with script mode and mods on and the other feature flag
     voiceControl: false,
     mods: true,
     projects: false,
+    profiles: false,
   });
 });
 

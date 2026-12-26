@@ -9,6 +9,7 @@ import {
   PlugIcon,
   SparklesIcon,
   TerminalIcon,
+  UserRoundIcon,
   WrenchIcon,
 } from 'lucide-react';
 
@@ -17,7 +18,8 @@ import {type FeatureFlagId, useFeatureFlags} from '@/features/feature-flags';
 import {useAccountStatus} from '@/lib/account';
 import {local} from '@/lib/host';
 
-import {shownTabs} from './shown-tabs';
+import {operatorTabs, shownTabs} from './shown-tabs';
+import {useOperatorMode} from './use-settings';
 
 /**
  * Each tab of Settings; `keywords` are the words someone might type in the palette (Cmd+K) to find it. A tab with a
@@ -102,6 +104,16 @@ export const SETTINGS_TABS = [
     flag: 'mods' satisfies FeatureFlagId,
   },
   {
+    id: 'profiles',
+    label: 'Profiles',
+    icon: UserRoundIcon,
+    blurb:
+      'Roles you work under, each with its own instructions, skills, and MCP servers.',
+    keywords:
+      'profiles roles persona instructions skills mcp servers labels scope switch',
+    flag: 'profiles' satisfies FeatureFlagId,
+  },
+  {
     id: 'cloud',
     label: 'Account & Cloud',
     icon: CloudIcon,
@@ -139,15 +151,22 @@ export const SETTINGS_TABS = [
 
 export type SettingsTabId = (typeof SETTINGS_TABS)[number]['id'];
 
-/** The tabs to offer now: those behind a feature flag that's off, or desktop-only on web, are left out. */
+/**
+ * The tabs to offer now: those behind a feature flag that's off, or desktop-only on web, are left out, and so are the
+ * ones an operator profile hides.
+ */
 export function useSettingsTabs(): (typeof SETTINGS_TABS)[number][] {
   const flags = useFeatureFlags();
   const account = useAccountStatus();
   const signedIn = Boolean(account?.signedIn);
+  const operator = useOperatorMode();
 
-  return shownTabs(
-    SETTINGS_TABS,
-    id => flags.enabled(id) || (id === 'cloud' && signedIn),
-    Boolean(local()),
+  return operatorTabs(
+    shownTabs(
+      SETTINGS_TABS,
+      id => flags.enabled(id) || (id === 'cloud' && signedIn),
+      Boolean(local()),
+    ),
+    operator,
   );
 }

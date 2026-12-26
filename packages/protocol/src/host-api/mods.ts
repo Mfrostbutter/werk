@@ -601,6 +601,8 @@ export interface ModPickOptionView {
   value: string;
   label: string;
   description?: string;
+  /** Draws the option as a button: `primary` for the main choice, `plain` for the others. */
+  tone?: 'primary' | 'plain';
 }
 
 /** An interactive modal prompt requested by a mod while handling a user action. */

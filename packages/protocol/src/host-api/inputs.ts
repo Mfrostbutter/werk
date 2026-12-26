@@ -7,10 +7,12 @@ import {
   FeatureFlagId,
   MAX_ATTACHMENTS,
   MAX_BOT_TEAM_MAX_DEPTH,
+  MAX_PROFILES,
   MessageIntent,
   MessageWhileRunning,
   MIN_BOT_TEAM_MAX_DEPTH,
   NetworkAccess,
+  Profile,
   StartThreadsIn,
   SubagentAccess,
   ThreadPlacementDefault,
@@ -104,6 +106,10 @@ export const SettingsUpdate = z.strictObject({
     .optional(),
   /** Turns the named feature flags on or off; flags left out keep their state. */
   featureFlags: z.partialRecord(FeatureFlagId, z.boolean()).optional(),
+  /** Replaces the saved profiles; dropping the active one leaves no profile active. */
+  profiles: z.array(Profile).max(MAX_PROFILES).optional(),
+  /** The profile ordinary chats run under; null, or an id no profile has, runs them under none. */
+  activeProfileId: Id.nullable().optional(),
   /** Empty or null clears the saved value. */
   daytonaApiKey: text(4096).nullable().optional(),
   daytonaApiUrl: text(2048).nullable().optional(),

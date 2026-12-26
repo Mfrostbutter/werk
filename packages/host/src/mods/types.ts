@@ -182,6 +182,15 @@ export interface ModProjectInfo {
   dirs: string[];
 }
 
+/** The profile the user works under, as a mod sees it. */
+export interface ModProfileInfo {
+  id: string;
+  name: string;
+  labels: string[];
+  /** The n8n project the role works in, when the profile names one. */
+  project?: {id: string; name: string};
+}
+
 export interface ModThreadInfo {
   id: string;
   title: string;
@@ -488,6 +497,15 @@ export interface HostModContext {
   readonly workspace: {
     projects(): ModProjectInfo[];
     threads(projectId?: string): ModThreadInfo[];
+  };
+  /** The profile the user works under, read-only. Needs no permission. */
+  readonly profile: {
+    /** The active profile, or null without one. */
+    active(): ModProfileInfo | null;
+    /** Runs when the user switches profile or edits the active one. */
+    onChange(
+      fn: (profile: ModProfileInfo | null) => void | Promise<void>,
+    ): () => void;
   };
   /** Direct access to connected MCP servers declared in `mod.json` (`mcp` / `mcpSlots`). Read needs `mcp.read`; writes need `mcp.write` and user confirmation. */
   readonly mcp: {

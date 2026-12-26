@@ -106,7 +106,8 @@ export function TabStrip({
   actionsOf?: (id: string) => TabActions | undefined;
   onChat: () => void;
   onSelect: (id: string) => void;
-  onNewArtifact: () => void;
+  /** Absent hides the + (an operator profile). */
+  onNewArtifact?: () => void;
   onRename: (id: string, title: string) => void;
   onClose: (id: string) => void;
 }) {
@@ -292,27 +293,29 @@ export function TabStrip({
           />
         ))}
       </div>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <button
-              type="button"
-              aria-label="New artefact"
-              onClick={onNewArtifact}
-              className={cn(
-                'grid w-9 shrink-0 cursor-pointer place-items-center text-muted-ink outline-none transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink focus-visible:bg-floor-hover',
-                LINE,
-              )}
-            >
-              <PlusIcon size={14} />
-            </button>
-          }
-        />
-        <TooltipContent side="bottom" sideOffset={6} className="gap-2">
-          <span>New tab</span>
-          <TooltipShortcut>{NEW_TAB_KEY}</TooltipShortcut>
-        </TooltipContent>
-      </Tooltip>
+      {onNewArtifact && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                aria-label="New artefact"
+                onClick={onNewArtifact}
+                className={cn(
+                  'grid w-9 shrink-0 cursor-pointer place-items-center text-muted-ink outline-none transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink focus-visible:bg-floor-hover',
+                  LINE,
+                )}
+              >
+                <PlusIcon size={14} />
+              </button>
+            }
+          />
+          <TooltipContent side="bottom" sideOffset={6} className="gap-2">
+            <span>New tab</span>
+            <TooltipShortcut>{NEW_TAB_KEY}</TooltipShortcut>
+          </TooltipContent>
+        </Tooltip>
+      )}
       <div className={cn('min-w-0 flex-1', LINE)} />
     </div>
   );

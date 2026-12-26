@@ -179,7 +179,8 @@ export function MobileShell({
   onNewProject: () => void;
   onEditProject: (project: Project) => void;
   onOpenBot: (bot: Bot) => void;
-  onNewBot: () => void;
+  /** Absent when bots can't be created here (an operator profile). */
+  onNewBot?: () => void;
   onBotSettings: (bot: Bot) => void;
   onOpenMemory: () => void;
   onOpenScratchpad: () => void;
@@ -628,7 +629,7 @@ export function MobileShell({
   );
 
   const handleNewBot = useCallback(() => {
-    onNewBot();
+    onNewBot?.();
     setReturnToProject(false);
     navigateScreen('content');
   }, [onNewBot, navigateScreen]);
@@ -825,7 +826,7 @@ export function MobileShell({
               botThreadById={botThreadById}
               onOpenBot={handleOpenBot}
               onBotSettings={handleBotSettings}
-              onNewBot={handleNewBot}
+              onNewBot={onNewBot && handleNewBot}
             />
           )}
 

@@ -486,6 +486,9 @@ const BotAvatarContext = createContext<ReactNode>(null);
 /** The id of the transcript's latest "Worked for…" block, whose work stays rendered while it's folded. */
 const LatestWorkedContext = createContext<string | undefined>(undefined);
 
+/** True where a finished turn's work stays shut: one plain "Worked for…" line, with nothing to open. */
+const PlainWorkContext = createContext(false);
+
 /** Condenses a thread whose context window filled up into observations and continues from them; absent where it can't. */
 const CondenseContext = createContext<(() => void) | undefined>(undefined);
 
@@ -545,7 +548,10 @@ export function TranscriptView({
   loadingEarlierEvents = false,
   omittedFinishedTurns = 0,
   onLoadEarlierEvents,
+  plain = false,
 }: {
+  /** An operator profile: a finished turn's work is one plain line that doesn't open on its tool calls. */
+  plain?: boolean;
   /** The thread shown. Its artifacts' cards come from the ArtifactsContext around it. */
   threadId?: string | null;
   items: Item[];
@@ -1343,6 +1349,7 @@ export function TranscriptView({
       <BotColorContext.Provider value={botColor}>
         <BotAvatarContext.Provider value={bot?.avatar}>
           <BotPeersContext.Provider value={peers}>
+            <PlainWorkContext.Provider value={plain}>
             <ExpandedContext.Provider value={expanded}>
               <ResumeContext.Provider value={running ? undefined : onResume}>
                 <ContinueStoppedContext.Provider value={continueStopped}>
@@ -1583,6 +1590,7 @@ export function TranscriptView({
                 </ContinueStoppedContext.Provider>
               </ResumeContext.Provider>
             </ExpandedContext.Provider>
+            </PlainWorkContext.Provider>
           </BotPeersContext.Provider>
         </BotAvatarContext.Provider>
       </BotColorContext.Provider>
@@ -2971,6 +2979,19 @@ function WorkedGroup({
   // latest turn's always is, as the reader may be partway through it when it folds (see `useKeepReading`).
   const latest = useContext(LatestWorkedContext) === item.id;
   const [renderBody, setRenderBody] = useState(open);
+  const plain = useContext(PlainWorkContext);
+
+  if (plain)
+    return (
+      <div
+        data-worked={item.id}
+        className="border-b border-hairline px-1.5 pt-[3px] pb-[11px] type-small text-muted-soft"
+      >
+        {item.durationMs === undefined
+          ? 'Worked'
+          : `Worked for ${formatDuration(item.durationMs)}`}
+      </div>
+    );
 
   return (
     <details

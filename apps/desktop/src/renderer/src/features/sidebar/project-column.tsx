@@ -10,6 +10,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ClockIcon,
+  MessagesSquareIcon,
   Columns3Icon,
   FolderGit2Icon,
   GitBranchPlusIcon,
@@ -1009,7 +1010,10 @@ export function HomeColumn({
   footer,
   onNewThread,
   onOpenThread,
+  chats = false,
 }: {
+  /** An operator profile: the list is titled Chats and its rows name no workspace, branch or folder. */
+  chats?: boolean;
   workspace: Workspace;
   projectById: ReadonlyMap<string, Project>;
   /** The live (unarchived) threads. */
@@ -1035,7 +1039,9 @@ export function HomeColumn({
       if (t.automationId) return false;
 
       if (normalizedQuery) {
-        const projectName = projectById.get(t.projectId)?.name ?? '';
+        const projectName = chats
+          ? ''
+          : (projectById.get(t.projectId)?.name ?? '');
 
         return (
           t.title.toLowerCase().includes(normalizedQuery) ||
@@ -1045,7 +1051,7 @@ export function HomeColumn({
 
       return true;
     });
-  }, [threads, normalizedQuery, projectById]);
+  }, [threads, normalizedQuery, projectById, chats]);
 
   const {activeRecent, mergedRecent, states} = useMemo(() => {
     const states = new Map<string, ReturnType<typeof recentState>>();
@@ -1111,8 +1117,9 @@ export function HomeColumn({
       if (normalizedQuery) {
         const draftText = segmentsToText(keptDrafts.get(key) ?? []);
         const matches =
-          project.name.toLowerCase().includes(normalizedQuery) ||
-          group?.name.toLowerCase().includes(normalizedQuery) ||
+          (!chats &&
+            (project.name.toLowerCase().includes(normalizedQuery) ||
+              group?.name.toLowerCase().includes(normalizedQuery))) ||
           draftText.toLowerCase().includes(normalizedQuery);
 
         if (!matches) return [];
@@ -1120,7 +1127,7 @@ export function HomeColumn({
 
       return [{id: key, project, place, parentId, groupId}];
     });
-  }, [draftKeys, projectById, normalizedQuery, projectsOn]);
+  }, [draftKeys, projectById, normalizedQuery, projectsOn, chats]);
 
   const activePage = pageSlice(activeRecent, limit, RECENT_PAGE);
   const closedPage = pageSlice(mergedRecent, closedLimit, RECENT_PAGE);
@@ -1142,7 +1149,7 @@ export function HomeColumn({
   );
 
   const renderThreadRow = (t: ThreadSummary) => {
-    const project = projectById.get(t.projectId);
+    const project = chats ? undefined : projectById.get(t.projectId);
     const place = threadPlace(
       t,
       project,
@@ -1158,7 +1165,7 @@ export function HomeColumn({
         thread={t}
         active={t.id === workspace.activeThreadId}
         project={project}
-        place={place?.label}
+        place={chats ? undefined : place?.label}
         finished={finished}
         onOpen={onOpenThread}
       />
@@ -1169,13 +1176,17 @@ export function HomeColumn({
     <>
       <SidebarTop
         className="h-10"
-        title="Recent"
+        title={chats ? 'Chats' : 'Recent'}
         icon={
           <span
             aria-hidden
             className="-mx-px flex size-[18px] shrink-0 items-center justify-center rounded-[5px] bg-hairline-soft/75 text-body-strong ring-1 ring-inset ring-hairline"
           >
-            <ClockIcon size={11} strokeWidth={2.1} />
+            {chats ? (
+              <MessagesSquareIcon size={11} strokeWidth={2.1} />
+            ) : (
+              <ClockIcon size={11} strokeWidth={2.1} />
+            )}
           </span>
         }
         actions={
@@ -1207,8 +1218,8 @@ export function HomeColumn({
                 enterSidebarThreadsFromFilter(e, scrollRef.current);
               }
             }}
-            placeholder="Filter threads..."
-            aria-label="Filter threads"
+            placeholder={chats ? 'Filter chats...' : 'Filter threads...'}
+            aria-label={chats ? 'Filter chats' : 'Filter threads'}
             className="min-w-0 flex-1 bg-transparent text-[12px] text-ink outline-none placeholder:text-muted-soft"
           />
           {query && (
@@ -1233,8 +1244,8 @@ export function HomeColumn({
               parentId={d.parentId}
               groupId={d.groupId}
               active={d.id === drafting}
-              showProject
-              localBranch={localBranchOf(d.project)}
+              showProject={!chats}
+              localBranch={chats ? null : localBranchOf(d.project)}
               below={drafts[i + 1]}
               onOpen={onOpenThread}
             />
@@ -1244,8 +1255,12 @@ export function HomeColumn({
           drafts.length === 0 && (
             <p className="px-2 py-1 type-small text-muted-ink">
               {normalizedQuery
-                ? 'No matching threads.'
-                : 'Your threads will show up here.'}
+                ? chats
+                  ? 'No matching chats.'
+                  : 'No matching threads.'
+                : chats
+                  ? 'Your chats will show up here.'
+                  : 'Your threads will show up here.'}
             </p>
           )
         ) : (

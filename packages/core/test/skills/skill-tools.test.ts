@@ -386,3 +386,116 @@ test('autoApproveRemote is read on each call and covers supporting files', async
   assert.equal((await load.run(labels, declining)).ok, true);
   assert.equal(asked, 2);
 });
+
+test('an allowlist limits the list and load_skill to the named skills, from every source', async () => {
+  const {base, home, project} = setup();
+  const app = path.join(base, 'app-skills');
+  write(
+    path.join(app, 'canvas/SKILL.md'),
+    '---\nname: canvas\ndescription: Draws diagrams.\n---\nUse the kit.',
+  );
+
+  write(
+    path.join(home, '.agents/skills/review/SKILL.md'),
+    '---\ndescription: Reviews code.\n---\nReview.',
+  );
+
+  write(
+    path.join(project, '.agents/skills/deploy/SKILL.md'),
+    '---\ndescription: Ships it.\n---\nProject.',
+  );
+
+  const loaded: string[] = [];
+  const remote: RemoteSkillSource = {
+    list: async () =>
+      ['n8n:triage', 'n8n:audit'].map(name => ({
+        name,
+        description: `Does ${name}.`,
+        server: 'n8n',
+        uri: `skill://1/${name}/SKILL.md`,
+        label: ' (from n8n)',
+      })),
+    load: async asked => {
+      loaded.push(asked);
+
+      return {notFound: true as const};
+    },
+    readFile: async () => ({notFound: true as const}),
+  };
+
+  const extra = ['runner-a', 'runner-b'].map(name => ({
+    name,
+    description: 'Injected.',
+    preview: '',
+    scope: 'runner' as const,
+    file: path.join(project, '.agents/skills/deploy/SKILL.md'),
+    location: project,
+    required: true,
+  }));
+
+  const {tools, sections} = await skillsForSession(
+    [project],
+    home,
+    app,
+    undefined,
+    undefined,
+    undefined,
+    remote,
+    extra,
+    undefined,
+    undefined,
+    undefined,
+    ['deploy', 'n8n:triage', 'runner-a', 'missing'],
+  );
+
+  assert.deepEqual(sections?.[0]?.context?.split('\n'), [
+    `Before starting this task, call ${LOAD_SKILL} for runner-a.`,
+    '- deploy: Ships it. (this project)',
+    '- n8n:triage: Does n8n:triage. (from n8n)',
+    '- runner-a: Injected. (runner)',
+  ]);
+
+  // The list stays limited when it is read again at the next turn.
+  assert.equal(await sections?.[0]?.refreshContext?.(), sections?.[0]?.context);
+
+  const load = tools[LOAD_SKILL]!;
+  assert.equal((await load.run({name: 'deploy'}, ctx)).ok, true);
+
+  for (const name of ['canvas', 'review', 'runner-b', 'n8n:audit', 'audit']) {
+    const res = await load.run({name}, ctx);
+    assert.equal(res.ok, false, name);
+    assert.match(res.output, /No skill named/);
+  }
+
+  // An unlisted remote skill can't be reached by its URI either.
+  const byUri = await load.run({name: 'n8n:skill://1/n8n:audit/SKILL.md'}, ctx);
+  assert.equal(byUri.ok, false);
+  assert.deepEqual(loaded, []);
+});
+
+test('an empty allowlist hides every skill, and none leaves them all', async () => {
+  const {home, project} = setup();
+  write(
+    path.join(project, '.agents/skills/deploy/SKILL.md'),
+    '---\ndescription: Ships it.\n---\nProject.',
+  );
+
+  const args = [
+    [project],
+    home,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+  ] as const;
+
+  const none = await skillsForSession(...args, []);
+  assert.equal(none.sections?.[0]?.context, 'No skills saved.');
+  const all = await skillsForSession(...args, undefined);
+  assert.match(all.sections?.[0]?.context ?? '', /- deploy: Ships it\./);
+});

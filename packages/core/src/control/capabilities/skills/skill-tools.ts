@@ -139,7 +139,13 @@ export async function skillsForSession(
   excludeAppSkills?: readonly string[],
   /** Whether remote skills load without asking, e.g. under Full access. Read on each call, as the policy may change. */
   autoApproveRemote?: () => boolean,
+  /** The only skills listed and loadable, by name as listed, from every source; absent allows all. */
+  onlySkills?: readonly string[],
 ): Promise<ToolProvider> {
+  const only = onlySkills ? new Set(onlySkills) : null;
+  const allowed = <T>(skills: Map<string, T>): Map<string, T> =>
+    only ? new Map([...skills].filter(([name]) => only.has(name))) : skills;
+
   const scanLocal = async () => {
     const extra =
       typeof extraGlobalRoots === 'function'
@@ -173,7 +179,7 @@ export async function skillsForSession(
       }
     }
 
-    return {local, remote: remoteByName};
+    return {local: allowed(local), remote: allowed(remoteByName)};
   };
 
   let {local: byName, remote: remoteByName} = await scanAll();
@@ -186,7 +192,7 @@ export async function skillsForSession(
     autoApproveRemote?.() === true;
 
   const required = (extraSkills ?? [])
-    .filter(s => s.required)
+    .filter(s => s.required && (!only || only.has(s.name)))
     .map(s => `Before starting this task, call ${LOAD_SKILL} for ${s.name}.`);
 
   const body = [
@@ -317,8 +323,8 @@ export async function skillsForSession(
         return ok(output, `Loaded skill ${loaded.name}`);
       };
 
-      // Unlisted remote skill URI fallback: "<server>:skill://..."
-      if (remote && REMOTE_SKILL_URI.test(asked)) {
+      // Unlisted remote skill URI fallback: "<server>:skill://..."; an allowlist admits listed names only.
+      if (remote && !only && REMOTE_SKILL_URI.test(asked)) {
         return runRemote(asked);
       }
 
@@ -422,7 +428,13 @@ export async function skillsForSession(
   if (learned)
     tools[WRITE_SKILL] = skillWriteTool({
       ...learned,
-      skills: async () => (byName = await scanLocal()),
+      // The write tool checks names against every skill; the session keeps listing the allowed ones.
+      skills: async () => {
+        const all = await scanLocal();
+        byName = allowed(all);
+
+        return all;
+      },
       onChanged: callbacks?.onChanged,
     });
 

@@ -3436,3 +3436,135 @@ test('ctx.ui navigation, notifications, and interactive prompts (confirm, pick, 
 
   await h.manager.stop();
 });
+
+test('ctx.profile gives the active profile and reports changes without any permission', async () => {
+  let current: {
+    id: string;
+    name: string;
+    labels: string[];
+    project?: {id: string; name: string};
+  } | null = null;
+
+  const h = await createHarness([], {activeProfile: () => current});
+  const modDir = join(h.userDir, 'profile-reader');
+  mkdirSync(modDir, {recursive: true});
+  writeFileSync(
+    join(modDir, 'mod.json'),
+    JSON.stringify({
+      id: 'profile-reader',
+      name: 'Profile Reader',
+      description: 'Reads the active profile.',
+      host: 'host.mjs',
+      permissions: [],
+    }),
+  );
+
+  writeFileSync(
+    join(modDir, 'host.mjs'),
+    `export default {
+      onStart(ctx) {
+        const seen = [];
+        const off = ctx.profile.onChange(profile => { seen.push(profile); });
+        ctx.rpc.handle('active', () => ctx.profile.active());
+        ctx.rpc.handle('seen', () => seen);
+        ctx.rpc.handle('unsub', () => { off(); return true; });
+      },
+    };`,
+  );
+
+  await h.manager.start();
+  assert.equal(
+    await h.manager.callRpc('profile-reader', 'active', undefined),
+    null,
+  );
+
+  current = {id: 'p1', name: 'Orders', labels: ['inbox:orders']};
+  h.manager.onProfileChanged();
+  assert.deepEqual(
+    await h.manager.callRpc('profile-reader', 'active', undefined),
+    current,
+  );
+
+  current = null;
+  h.manager.onProfileChanged();
+  assert.deepEqual(
+    await h.manager.callRpc('profile-reader', 'seen', undefined),
+    [{id: 'p1', name: 'Orders', labels: ['inbox:orders']}, null],
+  );
+
+  // A profile's project reaches the mod, from active() and with a change.
+  current = {
+    id: 'p1',
+    name: 'Orders',
+    labels: [],
+    project: {id: 'proj-1', name: 'Orders'},
+  };
+
+  h.manager.onProfileChanged();
+  assert.deepEqual(
+    (
+      (await h.manager.callRpc('profile-reader', 'active', undefined)) as {
+        project?: unknown;
+      }
+    ).project,
+    {id: 'proj-1', name: 'Orders'},
+  );
+
+  assert.deepEqual(
+    (
+      (await h.manager.callRpc('profile-reader', 'seen', undefined)) as Array<{
+        project?: unknown;
+      } | null>
+    ).at(-1)?.project,
+    {id: 'proj-1', name: 'Orders'},
+  );
+
+  // No more calls after unsubscribing.
+  await h.manager.callRpc('profile-reader', 'unsub', undefined);
+  h.manager.onProfileChanged();
+  assert.equal(
+    (
+      (await h.manager.callRpc(
+        'profile-reader',
+        'seen',
+        undefined,
+      )) as unknown[]
+    ).length,
+    3,
+  );
+
+  await h.manager.stop();
+});
+
+test('without a host profile source, ctx.profile.active() is null', async () => {
+  const h = await createHarness();
+  const modDir = join(h.userDir, 'profile-none');
+  mkdirSync(modDir, {recursive: true});
+  writeFileSync(
+    join(modDir, 'mod.json'),
+    JSON.stringify({
+      id: 'profile-none',
+      name: 'Profile None',
+      description: 'Reads the active profile.',
+      host: 'host.mjs',
+      permissions: [],
+    }),
+  );
+
+  writeFileSync(
+    join(modDir, 'host.mjs'),
+    `export default {
+      onStart(ctx) {
+        ctx.rpc.handle('active', () => ctx.profile.active());
+      },
+    };`,
+  );
+
+  await h.manager.start();
+  assert.equal(
+    await h.manager.callRpc('profile-none', 'active', undefined),
+    null,
+  );
+
+  await h.manager.stop();
+});

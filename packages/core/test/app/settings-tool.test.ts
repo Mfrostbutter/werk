@@ -190,7 +190,12 @@ function memoryHost() {
       voiceControl: false,
       mods: false,
       projects: false,
+      profiles: false,
     },
+    profiles: [],
+    activeProfileId: null,
+    profilesManaged: false,
+    profileSwitcher: true,
     archiveRetentionDays: 3,
     turnHistoryMB: 50,
     maxSteps: 200,
@@ -759,4 +764,43 @@ test('legacy loop namespace and loop_settings tool aliases resolve silently to w
     events.some(e => e.type === 'tool.started' && e.tool === 'werk_settings'),
     'expected canonical werk_settings tool event',
   );
+});
+
+test('the tool has no way to change profiles: an invented action fails, slipped-in fields are dropped, and show says they are assigned', async () => {
+  const {session, events, handled, view} = setup(
+    [
+      call({action: 'set_profile', activeProfileId: 'p2'}, 'c1'),
+      call(
+        {
+          action: 'show',
+          activeProfileId: 'p2',
+          profiles: [{id: 'p9', name: 'Mine'}],
+        },
+        'c2',
+      ),
+      done(),
+    ],
+    () => ({decision: 'approve'}),
+  );
+
+  view.featureFlags.profiles = true;
+  view.profiles = [
+    {id: 'p1', name: 'Orders', mode: 'operator'},
+    {id: 'p2', name: 'IT operations'},
+  ];
+
+  view.activeProfileId = 'p1';
+  view.profilesManaged = true;
+  view.profileSwitcher = false;
+
+  await session.handle({type: 'session.message', text: 'switch my profile'});
+  const [invented, shown] = finished(events);
+  assert.equal(invented?.ok, false);
+  assert.equal(shown?.ok, true);
+  assert.match(shown?.output ?? '', /Profile: Orders\. It is assigned/);
+  assert.equal(approvals(events).length, 0);
+  // Nothing reached the host, so nothing changed.
+  assert.deepEqual(handled, []);
+  assert.equal(view.activeProfileId, 'p1');
+  assert.equal(view.profiles.length, 2);
 });

@@ -19,6 +19,7 @@ import type {SettingsRequest} from '@n8n-werk/protocol';
 
 import type {AppContext} from './app-context';
 import {propagateBotPolicy} from './composition/bots';
+import {assertProfileAllowsModel, modelProfile} from './profile-models';
 import {chatgptSubscriptionProbeModels} from './stores/settings-store';
 import {modelOwnSettings} from './threads/thread-defaults';
 
@@ -181,13 +182,25 @@ export function applySettings(
  * thread's, or else the model's.
  */
 function selectModel(
-  {settings, store}: Pick<SettingsDeps, 'settings' | 'store'>,
+  {
+    settings,
+    store,
+    bots,
+    env,
+  }: Pick<SettingsDeps, 'settings' | 'store' | 'bots' | 'env'>,
   req: Extract<SettingsRequest, {type: 'settings.selectModel'}>,
 ): void {
   const model = settings.model(req.modelId);
   if (!model) throw new Error('Model not found.');
   const thread = req.threadId ? store.thread(req.threadId) : undefined;
   if (req.threadId && !thread) throw new Error('Thread not found.');
+  // A profile that lists models refuses any other, for a thread and for what new threads start on.
+  assertProfileAllowsModel(
+    modelProfile({settings, store, bots, env}, req.threadId, thread?.projectId),
+    req.modelId,
+    id => Boolean(settings.model(id)),
+  );
+
   settings.update({defaultModelId: req.modelId});
 
   if (!thread) {

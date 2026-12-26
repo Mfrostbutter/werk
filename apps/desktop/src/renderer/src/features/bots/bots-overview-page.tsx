@@ -123,7 +123,8 @@ export function BotsOverviewNav({
   selectedBotId: string | null;
   onSelectOverview: () => void;
   onSelectBot: (bot: Bot) => void;
-  onNewBot: (draft?: BotInput) => void;
+  /** Absent when bots can't be created here (an operator profile). */
+  onNewBot?: (draft?: BotInput) => void;
   onBotSettings: (bot: Bot) => void;
   onToggleBotMute: (bot: Bot) => void;
   onDeleteBot: (bot: Bot) => void;
@@ -148,13 +149,15 @@ export function BotsOverviewNav({
         <SidebarSection
           className="mt-1"
           action={
-            <SidebarAction
-              title="New bot"
-              aria-label="New bot"
-              onClick={() => onNewBot()}
-            >
-              <PlusIcon size={13} />
-            </SidebarAction>
+            onNewBot && (
+              <SidebarAction
+                title="New bot"
+                aria-label="New bot"
+                onClick={() => onNewBot()}
+              >
+                <PlusIcon size={13} />
+              </SidebarAction>
+            )
           }
         >
           Bots
@@ -204,7 +207,8 @@ export function BotsOverviewPage({
   maxDepth?: number;
   waitingMap: ReadonlyMap<string, BotWaitingSummary>;
   onSelectBot: (bot: Bot) => void;
-  onNewBot: (draft?: BotInput) => void;
+  /** Absent when bots can't be created here (an operator profile). */
+  onNewBot?: (draft?: BotInput) => void;
   onEditBot: (bot: Bot) => void;
   onToggleBotMute: (bot: Bot) => void;
   onDeleteBot: (bot: Bot) => void;
@@ -323,7 +327,7 @@ export function BotsOverviewPage({
           <h1 className="min-w-0 flex-1 truncate text-[18px] leading-tight font-semibold tracking-[-0.02em] text-ink">
             Bots
           </h1>
-          {hasBots && (
+          {hasBots && onNewBot && (
             <Button
               type="button"
               variant="outline"
@@ -473,18 +477,21 @@ export function BotsOverviewPage({
                   No bots yet
                 </h2>
                 <p className="type-caption leading-relaxed text-muted-ink">
-                  Create a bot to handle recurring routines, triage, or
-                  background work.
+                  {onNewBot
+                    ? 'Create a bot to handle recurring routines, triage, or background work.'
+                    : 'Bots handle recurring routines, triage, or background work.'}
                 </p>
               </div>
-              <Button
-                type="button"
-                size="sm"
-                className="mt-1 h-8 px-3.5 type-caption"
-                onClick={() => onNewBot()}
-              >
-                <PlusIcon size={12.5} /> New bot
-              </Button>
+              {onNewBot && (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="mt-1 h-8 px-3.5 type-caption"
+                  onClick={() => onNewBot()}
+                >
+                  <PlusIcon size={12.5} /> New bot
+                </Button>
+              )}
             </div>
           </div>
         ) : effectiveTab === 'routines' ? (

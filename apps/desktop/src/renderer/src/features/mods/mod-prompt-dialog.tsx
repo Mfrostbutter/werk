@@ -61,6 +61,10 @@ export function ModPromptDialog({
 
   if (!request) return null;
 
+  // Options that carry a tone are choices to press, drawn as buttons rather than a list.
+  const asButtons =
+    request.kind === 'pick' && request.options.some(opt => opt.tone);
+
   const cancel = () =>
     onRespond({requestId: request.requestId, cancelled: true});
 
@@ -79,7 +83,7 @@ export function ModPromptDialog({
           <p className="type-caption text-muted-ink">{request.modName}</p>
           <DialogTitle>{request.title}</DialogTitle>
           {request.message && (
-            <DialogDescription className="text-pretty break-words">
+            <DialogDescription className="max-h-72 overflow-y-auto text-pretty break-words whitespace-pre-line">
               {request.message}
             </DialogDescription>
           )}
@@ -120,7 +124,39 @@ export function ModPromptDialog({
           </form>
         )}
 
-        {request.kind === 'pick' && (
+        {request.kind === 'pick' && asButtons && (
+          <DialogFooter>
+            <Button type="button" variant="ghost" size="sm" onClick={cancel}>
+              Cancel
+            </Button>
+            {request.options.map(opt => (
+              <Button
+                key={opt.value}
+                type="button"
+                size="sm"
+                variant={opt.tone === 'primary' ? 'default' : 'outline'}
+                title={opt.description}
+                data-mod-pick-value={opt.value}
+                className={
+                  opt.tone === 'primary'
+                    ? 'border-primary bg-primary font-medium text-primary-foreground hover:bg-primary/85 hover:text-primary-foreground'
+                    : undefined
+                }
+                onClick={() =>
+                  onRespond({
+                    requestId: request.requestId,
+                    cancelled: false,
+                    value: opt.value,
+                  })
+                }
+              >
+                {opt.label}
+              </Button>
+            ))}
+          </DialogFooter>
+        )}
+
+        {request.kind === 'pick' && !asButtons && (
           <div className="flex flex-col gap-2.5">
             {(request.options.length > 6 || request.placeholder) && (
               <Input

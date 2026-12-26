@@ -11,6 +11,7 @@ import {
   type ToolProvider,
 } from '@n8n-werk/core';
 import {mcpAppTool} from '@n8n-werk/mcp';
+import type {ApprovalPolicy, Profile} from '@n8n-werk/protocol';
 
 import type {AppContext} from '../app-context';
 import {boardToolProvider} from '../board/board-tool';
@@ -41,6 +42,7 @@ import {
 } from '../memory/memory-sql-tool';
 import {searchThreads} from '../memory/thread-search';
 import {modAppTool} from '../mods/mod-tool';
+import {profileScopedTools} from '../profile-tools';
 import {resolveRequestedSubagentModel, resolveSubagentModel} from '../runtime';
 import {scratchpadTools} from '../scratchpad/scratchpad-tool';
 import {NEW_THREAD_TITLE} from '../stores/workspace/thread-index';
@@ -52,6 +54,66 @@ import {saveBot, usableApps} from './bots';
 import {toModBotInfo} from './mods';
 
 type ExtraTools = ConstructorParameters<typeof ThreadRegistry>[0]['extraTools'];
+
+/** Built-in skills the app's own tools tell the agent to load, so a profile's skill list never hides them. */
+const PROFILE_EXEMPT_SKILLS = ['canvas', 'prototype'];
+
+/**
+ * The MCP servers a thread is limited to: its own list (a bot's apps), else the active profile's; undefined for
+ * every enabled server.
+ */
+export function threadMcpServers(
+  thread: {mcpServers?: string[]} | undefined,
+  profile: Pick<Profile, 'mcpServers'> | null | undefined,
+): string[] | undefined {
+  return thread?.mcpServers ?? profile?.mcpServers;
+}
+
+/** The active profile's block for a thread's context: its name, then its instructions. Empty without instructions. */
+export function profileContext(
+  profile: Pick<Profile, 'name' | 'instructions'> | null | undefined,
+): string {
+  const instructions = profile?.instructions?.trim();
+
+  return profile && instructions
+    ? `Active profile: ${profile.name}\n${instructions}`
+    : '';
+}
+
+/**
+ * The profile that scopes a thread: the active one for the user's own chats; null for a bot's conversation, a review
+ * or a headless run.
+ */
+export function threadProfile(
+  ctx: Pick<AppContext, 'store' | 'settings' | 'bots' | 'env'>,
+  threadId: string,
+): Profile | null {
+  if (ctx.env.ephemeral || ctx.env.reviewProfile) return null;
+  if (ctx.store.thread(threadId)?.reviewOf) return null;
+  if (ctx.bots.ofThread(threadId)) return null;
+
+  return ctx.settings.activeProfile;
+}
+
+/** The approval policy a thread is held to whatever it or the app picked: `ask` under an operator profile. */
+export function forcedPolicy(
+  ctx: Pick<AppContext, 'store' | 'settings' | 'bots' | 'env'>,
+  threadId: string,
+): ApprovalPolicy | undefined {
+  return threadProfile(ctx, threadId)?.mode === 'operator' ? 'ask' : undefined;
+}
+
+/**
+ * What an operator chat gets: the given providers and none of the built-in file and command tools. Subagents, script
+ * mode, pages, the browser, memory and the app's own tools are left out by not being passed in. Its context leaves
+ * out the working folder and the machine.
+ */
+export function operatorTools(...parts: ToolProvider[]): ToolProvider {
+  return mergeProviders(
+    {tools: {}, omitBuiltins: true, omitWorkspace: true},
+    ...parts,
+  );
+}
 
 /**
  * In place of `ask_user` for a thread nobody answers (`loop -p`): the base prompt says to ask when a request is
@@ -130,6 +192,11 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     const learned =
       reviewer || headless ? undefined : ctx.learnedFor(projectId);
 
+    const isBot = Boolean(ctx.bots.ofThread(threadId));
+    const profile = threadProfile(ctx, threadId);
+
+    const mcpServers = () => threadMcpServers(store.thread(threadId), profile);
+
     // Use the same home as the Linux sandbox's global skill discovery.
     const home = process.platform === 'linux' ? env.homeDir : undefined;
 
@@ -159,10 +226,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       },
       remote: reviewer
         ? undefined
-        : ctx.mcp.skillsForSession(
-            store.thread(threadId)?.mcpServers,
-            mcpProject,
-          ),
+        : ctx.mcp.skillsForSession(mcpServers(), mcpProject),
       autoApproveRemote: () =>
         skipsCards(
           ctx,
@@ -173,6 +237,10 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       excludeAppSkills: settings.featureFlag('mods')
         ? undefined
         : ['mod-author'],
+      onlySkills: profile?.skills && [
+        ...profile.skills,
+        ...PROFILE_EXEMPT_SKILLS,
+      ],
     };
 
     const follows =
@@ -188,10 +256,10 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     const sandbox = sessionSandbox ?? runtime.sandbox;
     const scriptMode = settings.featureFlag('scriptMode');
 
-    const [mcp, memory] = await Promise.all([
-      // A bot's conversation gets only the apps it was given.
+    const [servers, memory] = await Promise.all([
+      // A bot's conversation gets only the apps it was given; any other thread, the active profile's servers.
       ctx.mcp.forSession(
-        store.thread(threadId)?.mcpServers,
+        mcpServers(),
         opts?.noWait ? 0 : undefined,
         follows?.beforeCall ?? ctx.botEvents?.beforeCall(threadId),
         mcpProject,
@@ -238,7 +306,15 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         : undefined,
     ]);
 
-    const custom = resolveSubagentModel(settings, store.thread(threadId));
+    // The profile's tool lists apply to listing and calling alike.
+    const mcp = profileScopedTools(servers, profile);
+
+    // A profile that lists models holds the chat's subagents to the chat's own model.
+    const held = ctx.heldModel(threadId, projectId);
+    const custom = held
+      ? undefined
+      : resolveSubagentModel(settings, store.thread(threadId));
+
     const {
       model,
       modelName,
@@ -252,6 +328,10 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     const chooseModel = (request: SubagentModelRequest) => {
       const thread = store.thread(threadId);
       if (!thread) throw new Error('This thread is gone.');
+      if (held)
+        throw new Error(
+          "The active profile fixes this chat's model, so a subagent runs on it too. Start it without a model, effort or context limit of its own.",
+        );
 
       return resolveRequestedSubagentModel(settings, thread, request);
     };
@@ -307,7 +387,6 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       return mergeProviders(subagents, skills, review);
     }
 
-    const isBot = Boolean(ctx.bots.ofThread(threadId));
     const boardOn = settings.featureFlag('board');
     const boardTool = boardOn ? boardToolProvider(ctx, threadId) : undefined;
     const botSettings = botSettingsTools({
@@ -327,8 +406,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       events: id => ctx.threads.cachedEvents(id),
       save: (id, input) => saveBot(ctx, id, input),
       apps: () => usableApps(ctx),
-      appEvents: async () =>
-        ctx.botEvents?.list(store.thread(threadId)?.mcpServers),
+      appEvents: async () => ctx.botEvents?.list(mcpServers()),
       knownModel: id => !!settings.model(id),
       rebuild: id => ctx.threads.invalidate(id),
       boardEnabled: boardOn,
@@ -428,6 +506,87 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     const liveModNamespaces = () =>
       modsEnabled ? ctx.mods.toolNamespaces(modToolCtx) : [];
 
+    const readModThreadContext = () =>
+      modsEnabled
+        ? ctx.mods
+            .threadPromptAdditions({
+              threadId,
+              projectId: project.id,
+              // An operator chat is told nothing of where it works, so mods are not handed it to pass on.
+              branch:
+                profile?.mode === 'operator'
+                  ? undefined
+                  : store.worktreeOf(project.id, threadId)?.name,
+              workspaceDirs:
+                profile?.mode === 'operator'
+                  ? []
+                  : store.mounts(project.id, threadId),
+              isBot,
+            })
+            .join('\n\n')
+        : '';
+
+    const initialModContext = readModThreadContext();
+
+    const modThreadProvider: ToolProvider = {
+      tools: {},
+      ...(modsEnabled
+        ? {
+            ...(modNamespaces.length ? {deferred: modNamespaces} : {}),
+            liveDeferred: liveModNamespaces,
+            sections: [
+              {
+                slot: 'app' as const,
+                title: 'Mod context',
+                context: initialModContext,
+                refreshContext: async () => readModThreadContext(),
+              },
+            ],
+            onChange: changed => ctx.mods.onToolsChanged(changed),
+          }
+        : {}),
+    };
+
+    const profileText = profileContext(profile);
+    const profileProvider: ToolProvider[] = profileText
+      ? [
+          {
+            tools: {},
+            sections: [
+              {slot: 'app' as const, title: 'Profile', context: profileText},
+            ],
+          },
+        ]
+      : [];
+
+    // Operator mode: the profile's MCP servers, mod tools, skills to read and asking the user, and nothing that
+    // runs commands, writes files, starts agents or changes the app.
+    if (profile?.mode === 'operator') {
+      const s = skillOptions;
+      const skills = await skillsForSession(
+        s.projectDirs,
+        s.home,
+        s.appDir,
+        undefined,
+        s.sandbox,
+        s.callbacks,
+        s.remote,
+        s.extraSkills,
+        s.extraGlobalRoots,
+        s.excludeAppSkills,
+        s.autoApproveRemote,
+        s.onlySkills,
+      );
+
+      return operatorTools(
+        mcp,
+        modThreadProvider,
+        skills,
+        ...profileProvider,
+        store.thread(threadId)?.unattended ? UNATTENDED : askUserTools(),
+      );
+    }
+
     // The same subagents, skills, services and script mode the CLI gets (see core's harnessTools).
     const harness = await harnessTools({
       subagents: {
@@ -480,43 +639,10 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       );
     }
 
-    const readModThreadContext = () =>
-      modsEnabled
-        ? ctx.mods
-            .threadPromptAdditions({
-              threadId,
-              projectId: project.id,
-              branch: store.worktreeOf(project.id, threadId)?.name,
-              workspaceDirs: store.mounts(project.id, threadId),
-              isBot,
-            })
-            .join('\n\n')
-        : '';
-
-    const initialModContext = readModThreadContext();
-
-    const modThreadProvider: ToolProvider = {
-      tools: {},
-      ...(modsEnabled
-        ? {
-            ...(modNamespaces.length ? {deferred: modNamespaces} : {}),
-            liveDeferred: liveModNamespaces,
-            sections: [
-              {
-                slot: 'app' as const,
-                title: 'Mod context',
-                context: initialModContext,
-                refreshContext: async () => readModThreadContext(),
-              },
-            ],
-            onChange: changed => ctx.mods.onToolsChanged(changed),
-          }
-        : {}),
-    };
-
     const tools = mergeProviders(
       harness,
       modThreadProvider,
+      ...profileProvider,
       ...(attribution
         ? [{tools: {}, notes: attributionNotes} as ToolProvider]
         : []),

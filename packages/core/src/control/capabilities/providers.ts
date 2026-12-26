@@ -13,6 +13,11 @@ export interface ToolProvider {
   tools: Tools;
   /** When true, omit the core built-in file/command tools (e.g. script mode replaces them with `run_script`). */
   omitBuiltins?: boolean;
+  /**
+   * When true, the context says nothing of where the session works: no folder path, file list, git status, platform,
+   * sandbox or project instruction files, and no notes about changed files. Only the date is left of the environment.
+   */
+  omitWorkspace?: boolean;
   /** Loaded only when the model looks them up in the tool catalog. */
   deferred?: ToolNamespace[];
   /**
@@ -78,10 +83,12 @@ export function mergeProviders(...parts: ToolProvider[]): ToolProvider {
   const notes = parts.flatMap(p => p.notes ?? []);
   const watchers = parts.flatMap(p => (p.onChange ? [p.onChange] : []));
   const omitBuiltins = parts.some(p => p.omitBuiltins);
+  const omitWorkspace = parts.some(p => p.omitWorkspace);
 
   return {
     tools: Object.assign({}, ...parts.map(p => p.tools)),
     ...(omitBuiltins ? {omitBuiltins: true} : {}),
+    ...(omitWorkspace ? {omitWorkspace: true} : {}),
     ...(deferred.length ? {deferred} : {}),
     ...(liveDeferreds.length
       ? {liveDeferred: () => liveDeferreds.flatMap(fn => fn())}

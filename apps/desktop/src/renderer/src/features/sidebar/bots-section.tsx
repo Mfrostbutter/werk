@@ -349,7 +349,8 @@ export function BotsSection({
   maxDepth?: number;
   waitingMap: ReadonlyMap<string, BotWaitingSummary>;
   onSelectBot: (bot: Bot) => void;
-  onNewBot: (draft?: BotInput) => void;
+  /** Absent when bots can't be created here (an operator profile): the buttons that start one are left out. */
+  onNewBot?: (draft?: BotInput) => void;
   onBotSettings: (bot: Bot) => void;
   onToggleBotMute: (bot: Bot) => void;
   onDeleteBot: (bot: Bot) => void;
@@ -413,6 +414,9 @@ export function BotsSection({
       : sideNeed([...threads]);
   }
 
+  // Nothing to list and nothing to create.
+  if (!onNewBot && bots.length === 0) return null;
+
   return (
     <div className="relative shrink-0 border-t border-hairline-soft px-2 pt-1">
       {open && bots.length > 0 && (
@@ -456,13 +460,15 @@ export function BotsSection({
             />
           )}
         </span>
-        <SidebarAction
-          title="New bot"
-          aria-label="New bot"
-          onClick={() => onNewBot()}
-        >
-          <PlusIcon size={13} />
-        </SidebarAction>
+        {onNewBot && (
+          <SidebarAction
+            title="New bot"
+            aria-label="New bot"
+            onClick={() => onNewBot()}
+          >
+            <PlusIcon size={13} />
+          </SidebarAction>
+        )}
       </SidebarFoldRow>
 
       {open && bots.length > 0 && (
@@ -494,7 +500,7 @@ export function BotsSection({
         />
       )}
 
-      {open && bots.length === 0 && (
+      {open && bots.length === 0 && onNewBot && (
         <div className="pt-1 pb-2">
           <div className="rounded-[10px] border border-hairline-soft bg-gradient-to-b from-floor-hover/60 to-floor-hover/20 p-3">
             <div className="flex items-center gap-1.5">

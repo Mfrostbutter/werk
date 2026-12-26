@@ -61,6 +61,7 @@ import {ModBoundary, modIcon, useModUiContext} from '@/features/mods';
 import {ProjectTile} from '@/features/projects';
 import {ScratchpadPage} from '@/features/scratchpad';
 import {SettingsPage} from '@/features/settings';
+import {railItemShown} from '@/features/settings/operator-mode';
 import {NEED_DOT, sideNeed, useProjectSort} from '@/features/sidebar';
 import {archiveThreads} from '@/lib/archive';
 import {useBranding} from '@/lib/branding';
@@ -101,6 +102,8 @@ const RAIL_ROW_HEIGHT = 40;
 const RAIL_LABELED_ROW_HEIGHT = 72;
 
 interface AppRailProps {
+  /** An operator profile: no workspaces, builder pages or keep-awake; chats, mod pages and Settings stay. */
+  operator?: boolean;
   view: RailView;
   projects: readonly Project[];
   /** Each project's listed threads, for the dot that says what they need. */
@@ -203,6 +206,7 @@ function sameRail(a: AppRailProps, b: AppRailProps): boolean {
 }
 
 const Rail = memo(function Rail({
+  operator = false,
   view,
   projects,
   threadsByProject,
@@ -231,9 +235,16 @@ const Rail = memo(function Rail({
   const showNames = useRailNames();
   const showBots = useRailBots();
   const showScratchpad = useRailScratchpad();
-  const toggleNamesLabel = showNames
-    ? 'Hide workspace names'
-    : 'Show workspace names';
+  const shown = (item: Parameters<typeof railItemShown>[0]) =>
+    railItemShown(item, operator);
+
+  const toggleNamesLabel = operator
+    ? showNames
+      ? 'Hide names'
+      : 'Show names'
+    : showNames
+      ? 'Hide workspace names'
+      : 'Show workspace names';
 
   const toggleNames = () => setRailNames(!showNames);
   const iconSize = 17;
@@ -423,7 +434,7 @@ const Rail = memo(function Rail({
         render={
           <nav
             data-chrome="rail"
-            aria-label="Workspaces"
+            aria-label={operator ? 'Navigation' : 'Workspaces'}
             // Transparent so the window shows through; the shorthand also clears any image layers a theme gives [data-chrome].
             className="flex w-(--rail-width) shrink-0 flex-col items-center pt-1.5 pb-3 [background:transparent]"
           />
@@ -443,7 +454,7 @@ const Rail = memo(function Rail({
               : 'pb-1',
           )}
         >
-          {showBots && (
+          {showBots && shown('bots') && (
             <div className="relative">
               {view.kind === 'bots' && !showNames && <ActiveBar />}
               <RailButton
@@ -462,24 +473,28 @@ const Rail = memo(function Rail({
           <div className="relative">
             {view.kind === 'home' && !showNames && <ActiveBar />}
             <RailButton
-              label={showBots ? 'Threads' : 'Recent threads'}
-              caption={showBots ? 'Threads' : 'Recent'}
+              label={
+                operator ? 'Chats' : showBots ? 'Threads' : 'Recent threads'
+              }
+              caption={operator ? 'Chats' : showBots ? 'Threads' : 'Recent'}
               showLabel={showNames}
               active={view.kind === 'home'}
               onClick={onHome}
             >
-              {showBots ? (
+              {operator || showBots ? (
                 <MessagesSquareIcon size={iconSize} />
               ) : (
                 <ClockIcon size={iconSize} />
               )}
             </RailButton>
           </div>
-          <span
-            aria-hidden
-            className="my-1 h-px w-6 shrink-0 bg-hairline-soft"
-          />
-          {virtualRows ? (
+          {shown('workspaces') && (
+            <span
+              aria-hidden
+              className="my-1 h-px w-6 shrink-0 bg-hairline-soft"
+            />
+          )}
+          {!shown('workspaces') ? null : virtualRows ? (
             <div
               className={cn(
                 'relative w-full',
@@ -510,18 +525,20 @@ const Rail = memo(function Rail({
               {sort.order.map((id, index) => renderProjectItem(id, index))}
             </div>
           )}
-          <RailButton
-            label="New workspace"
-            caption="New"
-            showLabel={showNames}
-            active={creatingProject}
-            onClick={onNewProject}
-          >
-            <PlusIcon size={16} />
-          </RailButton>
+          {shown('new-workspace') && (
+            <RailButton
+              label="New workspace"
+              caption="New"
+              showLabel={showNames}
+              active={creatingProject}
+              onClick={onNewProject}
+            >
+              <PlusIcon size={16} />
+            </RailButton>
+          )}
         </div>
         <div className="flex flex-col items-center gap-1 pt-2">
-          {todosOn && (
+          {todosOn && shown('tasks') && (
             <RailButton
               label="Tasks"
               showLabel={showNames}
@@ -557,23 +574,25 @@ const Rail = memo(function Rail({
               </svg>
             </RailButton>
           )}
-          <RailButton
-            label="Memory"
-            showLabel={showNames}
-            status={
-              memorySuggestions
-                ? `${memorySuggestions} suggestion${memorySuggestions === 1 ? '' : 's'}`
-                : undefined
-            }
-            active={view.kind === 'memory'}
-            onPointerEnter={MemoryPage.preload}
-            onFocus={MemoryPage.preload}
-            onClick={onMemory}
-            dot={memorySuggestions ? NEED_DOT.waiting : null}
-          >
-            <BrainIcon size={iconSize} />
-          </RailButton>
-          {showScratchpad && (
+          {shown('memory') && (
+            <RailButton
+              label="Memory"
+              showLabel={showNames}
+              status={
+                memorySuggestions
+                  ? `${memorySuggestions} suggestion${memorySuggestions === 1 ? '' : 's'}`
+                  : undefined
+              }
+              active={view.kind === 'memory'}
+              onPointerEnter={MemoryPage.preload}
+              onFocus={MemoryPage.preload}
+              onClick={onMemory}
+              dot={memorySuggestions ? NEED_DOT.waiting : null}
+            >
+              <BrainIcon size={iconSize} />
+            </RailButton>
+          )}
+          {showScratchpad && shown('scratchpad') && (
             <RailButton
               label="Scratchpad"
               showLabel={showNames}
@@ -616,7 +635,9 @@ const Rail = memo(function Rail({
               </ModBoundary>
             );
           })}
-          <KeepAwakeButton showLabel={showNames} iconSize={iconSize} />
+          {shown('keep-awake') && (
+            <KeepAwakeButton showLabel={showNames} iconSize={iconSize} />
+          )}
           <RailButton
             label="Settings"
             showLabel={showNames}

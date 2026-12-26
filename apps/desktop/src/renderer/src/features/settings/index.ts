@@ -7,7 +7,9 @@ export {
   type SettingsTabId,
   useSettingsTabs,
 } from './settings-tabs';
-export {useSettings} from './use-settings';
+export {operatorMode} from './operator-mode';
+export {OPERATOR_HIDDEN_TABS, operatorTabs} from './shown-tabs';
+export {useOperatorMode, useSettings} from './use-settings';
 
 export const SettingsPage = deferred(() =>
   import('./settings-page').then(m => m.SettingsPage),

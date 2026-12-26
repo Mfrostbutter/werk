@@ -17,6 +17,7 @@ import {allowedFolders, type PermissionRule} from '@n8n-werk/protocol';
 import type {Sandbox, SandboxFactory} from '@n8n-werk/sandbox';
 
 import {CloudSetupError, type CloudThreads} from './cloud/cloud';
+import type {ProfileModel} from './profile-models';
 import {sourceProblem, worktreeProblem} from './sources';
 import type {SettingsStore} from './stores/settings-store';
 import type {StoredProject, WorkspaceStore} from './stores/workspace-store';
@@ -47,6 +48,8 @@ export function resolveRuntime(
   botDir?: string,
   /** Extra folders mounted read-only in a local Linux sandbox, e.g. learned skills. */
   readOnly: readonly string[] = [],
+  /** The model the active profile holds this chat to, with its fixed effort, context limit and speed. */
+  held?: ProfileModel,
 ) {
   const project = store.project(projectId);
   if (!project) throw new ProjectError('Project not found.');
@@ -87,7 +90,12 @@ export function resolveRuntime(
       readOnly,
     );
 
-  const config = settings.modelFor(thread?.modelId);
+  // A profile's entry is used as it is: no falling back to a model the profile does not list.
+  const entry = held && held !== 'app-default' ? held : undefined;
+  const config = entry
+    ? settings.model(entry.modelId)
+    : settings.modelFor(held ? undefined : thread?.modelId);
+
   if (!config) throw new Error('No models are enabled. Add one in Settings.');
   const connection = settings.connection(config.id);
 
@@ -98,8 +106,17 @@ export function resolveRuntime(
   }
 
   const {config: connected, keys, env} = connection;
-  const effort = threadEffort(connected, thread?.effort);
-  const fast = threadFast(connected, thread?.fast);
+  // Held to a profile's model, the thread's own effort, speed and context limit don't count.
+  const own = held
+    ? {
+        effort: entry?.effort ?? undefined,
+        fast: entry?.fast ?? undefined,
+        contextLimit: entry?.contextLimit ?? undefined,
+      }
+    : thread;
+
+  const effort = threadEffort(connected, own?.effort);
+  const fast = threadFast(connected, own?.fast);
   // Calls on it are the thread's in the usage ledger: the agent's unless a scope says otherwise (subagents, memory).
   const tags = threadId ? {threadId, projectId} : {projectId};
   const resolved = resolveModel(
@@ -115,9 +132,9 @@ export function resolveRuntime(
 
   return {
     ...resolved,
-    contextWindow: effectiveContextWindow(config, thread?.contextLimit),
+    contextWindow: effectiveContextWindow(config, own?.contextLimit),
     /** The thread's own cap, if it has one, which the composer's picker shows as chosen. */
-    threadContextLimit: thread?.contextLimit ?? null,
+    threadContextLimit: own?.contextLimit ?? null,
     modelId: config.id,
     /** The reasoning effort its calls use: the thread's own, when it has one the model offers, else the model's. */
     effort,

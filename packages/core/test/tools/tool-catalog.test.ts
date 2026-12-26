@@ -79,3 +79,49 @@ test('find_tools returns full schemas for up to 8 tools in a namespace or query,
   assert.equal(fullHeadings, 8);
   assert.match(queried as string, /"target"/);
 });
+
+test('a namespace says why a tool it left out may not be called, in find_tools and call_tool', async () => {
+  const sandbox = new LocalSandbox({
+    root: mkdtempSync(path.join(tmpdir(), 'loop-catalog-')),
+    isolation: 'none',
+  });
+
+  const tools = catalogTools([
+    {
+      name: 'svc',
+      tools: makeTools(2),
+      refusal: tool => (tool === 'op_3' ? 'Not allowed here.' : undefined),
+    },
+  ]);
+
+  const ctx = {
+    sandbox,
+    signal: new AbortController().signal,
+    onOutput: () => {},
+    callId: 't1',
+  };
+
+  const refused = await tools.call_tool!.run(
+    {namespace: 'svc', tool: 'op_3', arguments: {target: 'a'}},
+    ctx,
+  );
+
+  assert.equal(refused.ok, false);
+  assert.equal(refused.output, 'Error: Not allowed here.');
+
+  const looked = await tools.find_tools!.run(
+    {namespace: 'svc', tools: ['op_3']},
+    ctx,
+  );
+
+  assert.equal(looked.output, 'Error: Not allowed here.');
+
+  // Any other missing name is reported as unknown, as before.
+  const unknown = await tools.call_tool!.run(
+    {namespace: 'svc', tool: 'op_9', arguments: {target: 'a'}},
+    ctx,
+  );
+
+  assert.equal(unknown.ok, false);
+  assert.doesNotMatch(unknown.output, /Not allowed/);
+});

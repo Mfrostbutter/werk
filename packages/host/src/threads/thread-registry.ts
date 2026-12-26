@@ -15,6 +15,7 @@ import {
   type ThreadHistoryReader,
 } from '@n8n-werk/core';
 import {
+  type ApprovalPolicy,
   type Attachment,
   type CoreEvent,
   type McpUpdateCard,
@@ -131,6 +132,8 @@ export interface ThreadRegistryDeps {
   ephemeral?: boolean;
   reviewProfile?: boolean;
   store: WorkspaceStore;
+  /** A policy the thread is held to whatever it or the app picked, e.g. `ask` under an operator profile. */
+  forcedPolicy?(threadId: string): ApprovalPolicy | undefined;
   runtime(
     projectId: string,
     threadId: string | null,
@@ -804,7 +807,10 @@ export class ThreadRegistry {
         contextWindow,
       },
       // A bot's conversation keeps the policy it was given; other threads follow the app's.
-      policy: meta.policy ?? this.deps.settings.policy,
+      policy:
+        this.deps.forcedPolicy?.(threadId) ??
+        meta.policy ??
+        this.deps.settings.policy,
       // A change in settings rebuilds the session (invalidateAll), so it applies from the next turn.
       limits: {
         maxSteps: this.deps.settings.maxSteps,
@@ -887,7 +893,9 @@ export class ThreadRegistry {
             {modelId, contextWindow, placement, effort},
             // Read fresh: the thread's own policy can change while its session lives (see applyPolicy).
             {
-              policy: this.deps.store.thread(threadId)?.policy,
+              policy:
+                this.deps.forcedPolicy?.(threadId) ??
+                this.deps.store.thread(threadId)?.policy,
               network: meta.network,
             },
           ),
@@ -999,7 +1007,11 @@ export class ThreadRegistry {
     for (const [id, t] of this.live) {
       if (!t.session || (threadId && id !== threadId)) continue;
       const meta = this.deps.store.thread(id);
-      t.session.setPolicy(meta?.policy ?? this.deps.settings.policy);
+      t.session.setPolicy(
+        this.deps.forcedPolicy?.(id) ??
+          meta?.policy ??
+          this.deps.settings.policy,
+      );
     }
   }
 

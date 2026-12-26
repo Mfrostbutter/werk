@@ -43,3 +43,26 @@ export function approvalReply(
  */
 export const initialPicks = (rules: readonly PermissionRule[]): boolean[] =>
   rules.map(() => true);
+
+/** A tool's name as words, for a card someone outside the tools reads: `save_file` is "save file". */
+export function plainToolName(tool: string): string {
+  return tool.replace(/[_-]+/g, ' ').trim() || tool;
+}
+
+const PLAIN_VALUE_LIMIT = 200;
+
+/** A tool call's arguments as short "name: value" lines, long values cut; none when it takes no named arguments. */
+export function plainArgumentLines(input: unknown): string[] {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return [];
+
+  return Object.entries(input).flatMap(([name, value]) => {
+    if (value === null || value === undefined || value === '') return [];
+    const text = typeof value === 'string' ? value : JSON.stringify(value);
+    const cut =
+      text.length > PLAIN_VALUE_LIMIT
+        ? `${text.slice(0, PLAIN_VALUE_LIMIT)}…`
+        : text;
+
+    return [`${plainToolName(name)}: ${cut}`];
+  });
+}

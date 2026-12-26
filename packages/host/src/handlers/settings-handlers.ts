@@ -84,7 +84,7 @@ export function settingsHandlers(
       | 'cloudChanged'
       | 'broadcastWorkspace'
     > &
-    Partial<Pick<AppContext, 'mods'>>,
+    Partial<Pick<AppContext, 'mods' | 'profileChanged'>>,
 ): SettingsHandlers {
   const {settings, store} = ctx;
   const activeSignIns = new Map<SubscriptionProvider, AbortController>();
@@ -320,7 +320,9 @@ export function settingsHandlers(
         // Sessions build their subagent tool and memory, and their models, when they're created.
         ctx.threads.invalidateAll();
         // Where threads can run follows the cloud flag and its connection: the sidebar and composer read it.
-        ctx.broadcastSession(ctx.cloudChanged());
+        const moved = ctx.cloudChanged();
+        // A role switch closes a chat the new role may not see.
+        ctx.broadcastSession(Boolean(ctx.profileChanged?.()) || moved);
         ctx.broadcastWorkspace();
         ctx.broadcastSettings();
       }

@@ -60,6 +60,7 @@ import {setVimMode, useVimMode} from '@/lib/vim-mode';
 import {linkTarget, setLinkTarget} from '@/lib/web-links';
 
 import type {Save} from './agent-tab';
+import {useOperatorMode} from './use-settings';
 
 const options = [
   {value: 'system', label: 'System', icon: <MonitorIcon size={12} />},
@@ -524,6 +525,8 @@ export function EditorTab({
   const [links, setLinks] = useState(linkTarget);
   const showScratchpad = useRailScratchpad();
   const finishChime = useFinishChime();
+  // An operator has no files, workspaces, bots or scratchpad to set up.
+  const operator = useOperatorMode();
   const sendKey = useSendKey();
   const sendOptions = sendKeyOptions();
   const chosenSendKey = sendOptions.find(option => option.value === sendKey);
@@ -540,7 +543,7 @@ export function EditorTab({
       >
         <SettingsCard>
           <ThemePicker />
-          <FileIconThemePicker />
+          {!operator && <FileIconThemePicker />}
           <SettingsRow
             title="Mode"
             description={
@@ -565,24 +568,26 @@ export function EditorTab({
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection
-        title="Sidebar"
-        hint="How the left rail shows your workspaces."
-      >
-        <SettingsCard>
-          <RailPicker />
-          <SettingsRow
-            title="Show Scratchpad in rail"
-            description="Show the Scratchpad icon in the left rail for viewing and editing shared bot pads."
-          >
-            <Switch
-              aria-label="Show Scratchpad in rail"
-              checked={showScratchpad}
-              onCheckedChange={setRailScratchpad}
-            />
-          </SettingsRow>
-        </SettingsCard>
-      </SettingsSection>
+      {!operator && (
+        <SettingsSection
+          title="Sidebar"
+          hint="How the left rail shows your workspaces."
+        >
+          <SettingsCard>
+            <RailPicker />
+            <SettingsRow
+              title="Show Scratchpad in rail"
+              description="Show the Scratchpad icon in the left rail for viewing and editing shared bot pads."
+            >
+              <Switch
+                aria-label="Show Scratchpad in rail"
+                checked={showScratchpad}
+                onCheckedChange={setRailScratchpad}
+              />
+            </SettingsRow>
+          </SettingsCard>
+        </SettingsSection>
+      )}
 
       <SettingsSection
         title="Composer"

@@ -17,6 +17,7 @@ import {
 import {Button} from '@/components/ui/button';
 import {type ArtifactFix, useArtifacts} from '@/features/artifacts/context';
 import {FollowReplyCard, McpLogo} from '@/features/mcp';
+import {useOperatorMode} from '@/features/settings/use-settings';
 import {CARD_ARM_MS, focusAfterAnswer} from '@/features/vim/cards';
 import {CARD_TARGET, cardAnswerTarget} from '@/features/vim/nav-targets';
 import {VimKeyHint} from '@/features/vim/vim-key-hint';
@@ -28,6 +29,8 @@ import {
   type ApprovalChoice,
   approvalReply,
   initialPicks,
+  plainArgumentLines,
+  plainToolName,
 } from './approval-answers';
 import type {Answer, Item} from './transcript-reducer';
 
@@ -81,8 +84,10 @@ export function ApprovalCard({
     else draftNotes.delete(item.id);
   };
 
+  // An operator reads a tool call in plain words, and is offered no Always allow.
+  const operator = useOperatorMode();
   // Suggested rules, and which ones Always allow saves: all, unless the user unticks some of several.
-  const rules: PermissionRule[] = item.suggest ?? [];
+  const rules: PermissionRule[] = operator ? [] : (item.suggest ?? []);
   const [picked, setPicked] = useState<boolean[]>(() => initialPicks(rules));
   // With several rules, Always allow first lists them to choose from, and saves on the second press.
   const [choosing, setChoosing] = useState(false);
@@ -181,6 +186,12 @@ export function ApprovalCard({
                 <span className="shrink-0">{pending ? 'Write' : 'Wrote'}</span>
                 <PathText path={action.path} />
               </>
+            ) : action.kind === 'mcp' && operator ? (
+              pending ? (
+                `Allow ${plainToolName(action.tool)}?`
+              ) : (
+                plainToolName(action.tool)
+              )
             ) : action.kind === 'mcp' && action.summary ? (
               action.summary
             ) : action.kind === 'exec' && action.summary ? (
@@ -250,6 +261,16 @@ export function ApprovalCard({
           </details>
         ) : action.kind === 'exec' ? (
           <CodePre className={code}>{action.command}</CodePre>
+        ) : action.kind === 'mcp' && operator ? (
+          <div className="flex flex-col gap-0.5 px-3 py-2.5 type-small break-words text-ink">
+            {action.summary && <p>{action.summary}</p>}
+            {plainArgumentLines(action.input).map((line, i) => (
+              // Arguments are fixed for the card's lifetime
+              <p key={i} className="whitespace-pre-wrap">
+                {line}
+              </p>
+            ))}
+          </div>
         ) : action.kind === 'mcp' && action.summary ? (
           // The sentence says what it would do; the request itself stays a click away for whoever wants to check it.
           <details className="group type-caption text-muted-ink">

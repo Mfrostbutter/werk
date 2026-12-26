@@ -37,6 +37,8 @@ import {N8nOnlyBadge} from '@/features/mcp/n8n-only';
 import {isN8nOnlyClient} from '@/features/mcp/sign-in-clients';
 import {useMcpCatalog} from '@/features/mcp/use-mcp-catalog';
 import {useMcpView} from '@/features/mcp/use-mcp-view';
+import {brokenProfileServers} from '@/features/settings/operator-mode';
+import {useSettings} from '@/features/settings/use-settings';
 import {ThreadStatusMark} from '@/features/sidebar/thread-row';
 import {cachedWorktreeStatus} from '@/features/sidebar/use-worktree-status';
 import {ProjectGlyph} from '@/features/workspaces';
@@ -173,6 +175,32 @@ function StartingPoints({
   if (hasThreads || !onOpenMcpSettings) return null;
 
   return <Tools onOpenMcpSettings={onOpenMcpSettings} />;
+}
+
+/** For an operator: a plain line for each of the profile's connections that is not working. */
+function ConnectionNotices() {
+  const settings = useSettings();
+  const {view} = useMcpView();
+  const broken = brokenProfileServers(
+    settings?.profiles.find(p => p.id === settings.activeProfileId),
+    view?.servers ?? [],
+  );
+
+  if (broken.length === 0) return null;
+
+  return (
+    <div role="alert" className="flex flex-col items-center gap-1">
+      {broken.map(name => (
+        <p
+          key={name}
+          className="rounded-(--radius-control) bg-error-soft px-3 py-1.5 type-small text-error-ink"
+        >
+          Your connection to {formatToolName(name)} is not working. Ask your
+          administrator.
+        </p>
+      ))}
+    </div>
+  );
 }
 
 function formatToolName(name: string): string {
@@ -788,6 +816,7 @@ export function NewThread({
             </span>
             ?
           </h1>
+          {plain && <ConnectionNotices />}
           {plain ? null : groupName ? (
             <p className="inline-flex max-w-56 items-center gap-1 text-[13px] text-muted-soft">
               <span className="shrink-0 opacity-70">in</span>
@@ -834,7 +863,8 @@ export function NewThread({
                       t.status === 'waiting' ||
                       t.failed ||
                       t.interrupted ||
-                      t.unread,
+                      // An operator's finished chats need nothing from them.
+                      (!plain && t.unread),
                   )
                   .sort((a, b) => b.updatedAt - a.updatedAt)
                   .slice(0, RECENT_LIMIT),

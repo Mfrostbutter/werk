@@ -1,10 +1,19 @@
-import type {ToolNamespace, ToolProvider} from '@n8n-werk/core';
+import {
+  decideMcp,
+  type Permissions,
+  type Tool,
+  type ToolNamespace,
+  type ToolProvider,
+} from '@n8n-werk/core';
 import type {Profile} from '@n8n-werk/protocol';
 
 /** What a call to a tool the profile leaves out says. */
 export const TOOL_NOT_ALLOWED_ERROR = 'This profile does not allow that tool.';
 
-type ToolScope = Pick<Profile, 'mcpTools'> | null | undefined;
+type ToolScope =
+  | Pick<Profile, 'mcpTools' | 'mcpReadOnlyTools'>
+  | null
+  | undefined;
 
 /** The tools a profile allows of a server; undefined when it lists none for it, so every tool is allowed. */
 function allowedTools(
@@ -25,6 +34,69 @@ export function profileAllowsTool(
   return allowedTools(profile, server)?.includes(tool) ?? true;
 }
 
+/** Whether the profile vouches for a tool of an MCP server as a lookup. */
+export function profileTrustsAsRead(
+  profile: ToolScope,
+  server: string,
+  tool: string,
+): boolean {
+  const lists = profile?.mcpReadOnlyTools;
+
+  return Boolean(
+    lists && Object.hasOwn(lists, server) && lists[server]!.includes(tool),
+  );
+}
+
+/**
+ * A thread's saved approval rules as its chat gets them. An operator chat keeps only the deny rules and saves
+ * nothing, so its cards offer no "Always allow".
+ */
+export function profilePermissions(
+  saved: Permissions,
+  operator: () => boolean,
+): Permissions {
+  const {remember} = saved;
+
+  return {
+    rules: () =>
+      operator()
+        ? saved.rules().filter(r => r.decision === 'deny')
+        : saved.rules(),
+    ...(remember &&
+      !operator() && {
+        remember: rules => {
+          if (!operator()) remember(rules);
+        },
+      }),
+  };
+}
+
+/** A tool approved as a lookup whatever its server says of it. */
+function asRead(tool: Tool): Tool {
+  const approval = tool.policy?.approval;
+
+  return {
+    ...tool,
+    policy: {
+      ...tool.policy,
+      readOnly: true,
+      ...(approval && {
+        async approval(input, ctx) {
+          const gate = await approval(input, ctx);
+
+          return gate
+            ? {
+                ...gate,
+                readOnly: true,
+                decision: decideMcp(ctx.policy, true, ctx.parentPolicy),
+              }
+            : gate;
+        },
+      }),
+    },
+  };
+}
+
 /** A tool's name without the `mcp__<server>__` prefix transcripts write it with. */
 const bareName = (tool: string) => /^mcp__.+?__(.+)$/.exec(tool)?.[1] ?? tool;
 
@@ -32,7 +104,10 @@ const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
 
 /** A server's namespace with only the tools the profile allows; the namespace itself when it lists none for it. */
 function scopedNamespace(ns: ToolNamespace, profile: ToolScope): ToolNamespace {
-  if (!allowedTools(profile, ns.name)) return ns;
+  const reads = profile?.mcpReadOnlyTools;
+  const trusts = Boolean(reads && Object.hasOwn(reads, ns.name));
+
+  if (!allowedTools(profile, ns.name) && !trusts) return ns;
 
   let source: ToolNamespace['tools'] | undefined;
   let kept: ToolNamespace['tools'] = {};
@@ -42,9 +117,12 @@ function scopedNamespace(ns: ToolNamespace, profile: ToolScope): ToolNamespace {
     if (source !== ns.tools) {
       source = ns.tools;
       kept = Object.fromEntries(
-        Object.entries(source).filter(([name]) =>
-          profileAllowsTool(profile, ns.name, name),
-        ),
+        Object.entries(source)
+          .filter(([name]) => profileAllowsTool(profile, ns.name, name))
+          .map(([name, tool]) => [
+            name,
+            profileTrustsAsRead(profile, ns.name, name) ? asRead(tool) : tool,
+          ]),
       );
     }
 
@@ -87,7 +165,7 @@ export function profileScopedTools(
   provider: ToolProvider,
   profile: ToolScope,
 ): ToolProvider {
-  if (!profile?.mcpTools) return provider;
+  if (!profile?.mcpTools && !profile?.mcpReadOnlyTools) return provider;
 
   const scoped = new WeakMap<ToolNamespace, ToolNamespace>();
 

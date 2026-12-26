@@ -179,7 +179,10 @@ export function workspaceView(
   ctx: Pick<
     AppContext,
     'store' | 'threads' | 'env' | 'cloud' | 'gitQueue' | 'cloudHidden' | 'queue'
-  > & {bots?: Pick<AppContext['bots'], 'all'>},
+  > &
+    Partial<Pick<AppContext, 'profileHidden'>> & {
+      bots?: Pick<AppContext['bots'], 'all'>;
+    },
 ): AppState {
   const {store} = ctx;
   const where = placements(ctx);
@@ -191,7 +194,7 @@ export function workspaceView(
 
   for (let i = 0; i < rawThreads.length; i++) {
     const t = rawThreads[i]!;
-    if (ctx.cloudHidden(t)) continue;
+    if (ctx.cloudHidden(t) || ctx.profileHidden?.(t)) continue;
     // Agent reviews stay out of every list; one is sent only while it's open, from its thread's Files view.
     if (t.reviewOf && t.id !== activeThreadId) continue;
     visible.push(t);
@@ -283,7 +286,8 @@ export function workspaceView(
 
 /** Searches threads on the host (matching title, worktree/branch, or project name), sorted newest first. */
 export function searchThreadsView(
-  ctx: Pick<AppContext, 'store' | 'threads' | 'cloudHidden' | 'queue'>,
+  ctx: Pick<AppContext, 'store' | 'threads' | 'cloudHidden' | 'queue'> &
+    Partial<Pick<AppContext, 'profileHidden'>>,
   query: string,
   opts?: {workspaceId?: string; limit?: number; excludeIds?: string[]},
 ): ThreadSummary[] {
@@ -314,7 +318,7 @@ export function searchThreadsView(
     const t = candidates[i]!;
     if (t.archivedAt || t.privateTo) continue;
     if (excluded?.has(t.id)) continue;
-    if (ctx.cloudHidden(t)) continue;
+    if (ctx.cloudHidden(t) || ctx.profileHidden?.(t)) continue;
     if (t.reviewOf && t.id !== activeThreadId) continue;
 
     if (q) {
@@ -346,7 +350,8 @@ export function searchThreadsView(
 
 /** Lists a project's visible threads sorted by `updatedAt` descending, paged by `offset`/`limit`. */
 export function listWorkspaceThreadsView(
-  ctx: Pick<AppContext, 'store' | 'threads' | 'cloudHidden' | 'queue'>,
+  ctx: Pick<AppContext, 'store' | 'threads' | 'cloudHidden' | 'queue'> &
+    Partial<Pick<AppContext, 'profileHidden'>>,
   workspaceId: string,
   opts?: {limit?: number; offset?: number},
 ): {threads: ThreadSummary[]; total: number; hasMore: boolean} {
@@ -359,7 +364,7 @@ export function listWorkspaceThreadsView(
 
   for (let i = 0; i < raw.length; i++) {
     const t = raw[i]!;
-    if (ctx.cloudHidden(t)) continue;
+    if (ctx.cloudHidden(t) || ctx.profileHidden?.(t)) continue;
     if (t.reviewOf && t.id !== activeThreadId) continue;
     visible.push(t);
   }
@@ -564,7 +569,7 @@ export async function sessionView(
     modelLabel: null,
     modelId: threadId
       ? (settings.modelFor(store.thread(threadId)?.modelId)?.id ?? null)
-      : (settings.modelFor(null)?.id ?? null),
+      : (blankPageModelId(ctx, workspaceId) ?? null),
     contextWindow: null,
     threadContextLimit: null,
     // A thread keeps its own from when it started; the composer shows and changes those rather than the app's.
@@ -631,6 +636,17 @@ export async function sessionView(
             : 'settings',
     };
   }
+}
+
+/** The model a blank page shows: the one the active profile holds it to, else the app's default. */
+function blankPageModelId(
+  ctx: Pick<AppContext, 'settings'> & Partial<Pick<AppContext, 'heldModel'>>,
+  projectId: string | null | undefined,
+): string | undefined {
+  const held = ctx.heldModel?.(null, projectId ?? undefined);
+  if (held && held !== 'app-default') return held.modelId;
+
+  return ctx.settings.modelFor(null)?.id;
 }
 
 /** The prices of the model a thread runs on, or of the default model when there's no thread yet. */

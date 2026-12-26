@@ -1,4 +1,4 @@
-import type {Profile} from '@n8n-werk/protocol';
+import {type Profile, profileMemoryScopes} from '@n8n-werk/protocol';
 
 /** Whether the app runs in operator mode: the profiles feature is on and the active profile is an operator's. */
 export function operatorMode(
@@ -17,6 +17,45 @@ export function operatorMode(
     settings.profiles.find(p => p.id === settings.activeProfileId)?.mode ===
     'operator'
   );
+}
+
+/** The operator profile in use when it gives the person a memory of their own; undefined for any other. */
+export function operatorMemoryProfile(
+  settings: Parameters<typeof operatorMode>[0],
+): Profile | undefined {
+  if (!settings || !operatorMode(settings)) return undefined;
+  const profile = settings.profiles.find(
+    p => p.id === settings.activeProfileId,
+  );
+
+  return profileMemoryScopes(profile) ? profile : undefined;
+}
+
+/**
+ * The MCP servers an operator's profile gives its chats whose connection is not working: failed, refused, or
+ * missing a value. One still starting, idle or turned off is not counted.
+ */
+export function brokenProfileServers(
+  profile: Pick<Profile, 'mcpServers'> | null | undefined,
+  servers: readonly {
+    name: string;
+    state: string;
+    missingSecrets?: readonly string[] | undefined;
+  }[],
+): string[] {
+  if (!profile) return [];
+  const wanted = profile.mcpServers;
+
+  return servers
+    .filter(
+      s =>
+        (!wanted || wanted.includes(s.name)) &&
+        s.state !== 'disabled' &&
+        (s.state === 'error' ||
+          s.state === 'needs-auth' ||
+          Boolean(s.missingSecrets?.length)),
+    )
+    .map(s => s.name);
 }
 
 /** The rail's built-in items. Pages that mods add are not in this list: they always show. */
@@ -39,9 +78,20 @@ export const OPERATOR_RAIL_ITEMS: readonly RailItem[] = [
   'account',
 ];
 
-/** Whether the rail shows a built-in item: all of them for a builder, the short list for an operator. */
-export function railItemShown(item: RailItem, operator: boolean): boolean {
-  return !operator || OPERATOR_RAIL_ITEMS.includes(item);
+/**
+ * Whether the rail shows a built-in item: all of them for a builder, the short list for an operator, and Memory
+ * too for an operator whose profile has one.
+ */
+export function railItemShown(
+  item: RailItem,
+  operator: boolean,
+  memory = false,
+): boolean {
+  return (
+    !operator ||
+    OPERATOR_RAIL_ITEMS.includes(item) ||
+    (memory && item === 'memory')
+  );
 }
 
 /** The rail pages an operator has no button for; one left open is closed. */
@@ -52,9 +102,17 @@ export const OPERATOR_CLOSED_RAIL_PAGES: readonly string[] = [
   'scratchpad',
 ];
 
-/** Whether a rail page stays open: an operator's hidden ones do not. */
-export function railPageAllowed(page: string, operator: boolean): boolean {
-  return !operator || !OPERATOR_CLOSED_RAIL_PAGES.includes(page);
+/** Whether a rail page stays open: an operator's hidden ones do not, but for Memory when their profile has one. */
+export function railPageAllowed(
+  page: string,
+  operator: boolean,
+  memory = false,
+): boolean {
+  return (
+    !operator ||
+    !OPERATOR_CLOSED_RAIL_PAGES.includes(page) ||
+    (memory && page === 'memory')
+  );
 }
 
 const OPERATOR_HIDDEN_COMMANDS: readonly string[] = [
@@ -75,12 +133,16 @@ const OPERATOR_HIDDEN_COMMANDS: readonly string[] = [
 
 /**
  * Whether the palette offers a command to an operator. Workspace, worktree, model and builder pages are left out;
- * chats, mod commands and the Settings tabs that are shown stay.
+ * chats, mod commands and the Settings tabs that are shown stay, and Memory when the profile has one.
  */
-export function operatorKeepsCommand(command: {
-  id: string;
-  group?: string;
-}): boolean {
+export function operatorKeepsCommand(
+  command: {
+    id: string;
+    group?: string;
+  },
+  memory = false,
+): boolean {
+  if (memory && command.id === 'memory') return true;
   if (command.id.startsWith('project:')) return false;
   // The open thread's model, effort and subagent pickers.
   if (command.group === 'Thread') return false;

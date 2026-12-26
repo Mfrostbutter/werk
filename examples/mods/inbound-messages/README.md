@@ -11,7 +11,7 @@ A Werk mod that lets an outside system, such as an n8n workflow, post a message 
 - A request nobody answers closes as `expired` and the sender is told. Expired is never treated as approved.
 - Optionally hands each message to a named bot as well.
 - Gives the chat agent three tools: `list_inbox` and `read_message` (read-only) and `archive_message`. The agent cannot answer a request, and a delete it starts still needs the person's confirmation.
-- Channels can belong to a bot. The `audiences` setting maps a bot to its channels (`Desk=orders; IT ops=urgent,review`): that bot receives those messages, and the inbox tools it calls see only those channels. A bot that is not listed sees nothing; the person's own chats see everything. This is the role scoping: one department's operator bot cannot read another department's requests.
+- Channels can belong to a bot. The `audiences` setting maps a bot to its channels (`Order desk=orders; IT ops=urgent,review`): that bot receives those messages, and the inbox tools it calls see only those channels. A bot that is not listed sees nothing; the person's own chats see everything. This is the role scoping: one department's operator bot cannot read another department's requests.
 - Channels can belong to a profile. Where Werk has profiles (the fork's `profiles` feature), the active profile's `inbox:<channel>` labels decide what the person sees: the Inbox page, the waiting count, pop-ups, the tools their chats call, and which requests they can answer. `inbox:*` shows everything, a profile with no inbox label shows nothing, and no active profile behaves as before. On a Werk without profiles nothing changes.
 - The Inbox page lists every message; open a row to read it. Closed messages can be archived, which moves them out of the main list. An archived message can be restored to the main list, one at a time or all at once. Every delete, by the person or by the agent, asks the person to confirm first. Closed messages are also removed automatically after the retention period (default 30 days). Requests still waiting are never archived or deleted.
 
@@ -31,16 +31,17 @@ curl -X POST http://127.0.0.1:4319/v1/messages \
        "wait_s":120}'
 ```
 
-| Field                     | Meaning                                                                                                                                                                 |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `text`                    | Required. The message.                                                                                                                                                  |
-| `title`, `source`, `link` | Shown with the message.                                                                                                                                                 |
-| `channel`                 | One of the channels in settings (default `urgent`, `review`). Without it the message goes to `review`. Only pop-up channels raise a notice; the rest wait in the Inbox. |
-| `actions`                 | Up to 6 `{id, label}` choices. Present means the message waits for an answer.                                                                                           |
-| `callback_url`            | Where to POST the answer. Must start with a prefix from the mod's allowed list.                                                                                         |
-| `wait_s`                  | Hold the request up to this many seconds (max 300) for the answer.                                                                                                      |
-| `expires_in_s`            | Close as expired after this long. Default comes from settings.                                                                                                          |
-| `dedupe_key`              | A repeat with the same key returns the first message and shows nothing new.                                                                                             |
+| Field                     | Meaning                                                                                                                                                                                                                 |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `text`                    | Required. The message.                                                                                                                                                                                                  |
+| `title`, `source`, `link` | Shown with the message.                                                                                                                                                                                                 |
+| `channel`                 | One of the channels in settings (default `urgent`, `review`). Without it the message goes to `review`. Only pop-up channels raise a notice; the rest wait in the Inbox.                                                 |
+| `actions`                 | Up to 6 `{id, label}` choices. Present means the message waits for an answer.                                                                                                                                           |
+| `draft`                   | Text the person may edit before the first choice releases it, in a text box. The released text comes back as `final_text`. Needs a Werk build whose `ui.prompt` supports `multiline`; older builds show a one-line box. |
+| `callback_url`            | Where to POST the answer. Must start with a prefix from the mod's allowed list.                                                                                                                                         |
+| `wait_s`                  | Hold the request up to this many seconds (max 300) for the answer.                                                                                                                                                      |
+| `expires_in_s`            | Close as expired after this long. Default comes from settings.                                                                                                                                                          |
+| `dedupe_key`              | A repeat with the same key returns the first message and shows nothing new.                                                                                                                                             |
 
 Answer shape: `{id, status: delivered|pending|answered|expired, decision, decided_at, dedupe_key}`.
 

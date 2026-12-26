@@ -8,6 +8,9 @@ export interface ProfileDraft {
   mcpServers: string;
   /** The tools allowed per MCP server; the form has no control for it and saves it as it was. */
   mcpTools?: Profile['mcpTools'];
+  mcpReadOnlyTools?: Profile['mcpReadOnlyTools'];
+  /** An operator role's memory; the form has no control for it and saves it as it was. */
+  memory?: Profile['memory'];
   labels: string;
   /** The n8n project's id and name; a project is saved only when both are filled in. */
   projectId: string;
@@ -65,6 +68,10 @@ export function draftOf(profile?: Profile): ProfileDraft {
     skills: formatList(profile?.skills),
     mcpServers: formatList(profile?.mcpServers),
     ...(profile?.mcpTools && {mcpTools: profile.mcpTools}),
+    ...(profile?.mcpReadOnlyTools && {
+      mcpReadOnlyTools: profile.mcpReadOnlyTools,
+    }),
+    ...(profile?.memory && {memory: profile.memory}),
     labels: formatList(profile?.labels),
     projectId: profile?.project?.id ?? '',
     projectName: profile?.project?.name ?? '',
@@ -91,6 +98,10 @@ export function profileOf(id: string, draft: ProfileDraft): Profile {
     ...(skills.length > 0 && {skills}),
     ...(mcpServers.length > 0 && {mcpServers}),
     ...(draft.mcpTools && {mcpTools: draft.mcpTools}),
+    ...(draft.mcpReadOnlyTools && {
+      mcpReadOnlyTools: draft.mcpReadOnlyTools,
+    }),
+    ...(draft.memory && {memory: draft.memory}),
     ...(labels.length > 0 && {labels}),
     ...(projectId &&
       projectName && {project: {id: projectId, name: projectName}}),

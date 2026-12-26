@@ -130,6 +130,8 @@ const RAIL_LABELED_ROW_HEIGHT = 72;
 interface AppRailProps {
   /** An operator profile: no workspaces, builder pages or keep-awake; chats, mod pages and Settings stay. */
   operator?: boolean;
+  /** The operator's profile has a memory, so Memory stays. */
+  operatorMemory?: boolean;
   view: RailView;
   projects: readonly Workspace[];
   /** Full host workspace list (including hidden bot workspaces) so reorder indexes stay aligned. */
@@ -235,6 +237,7 @@ function sameRail(a: AppRailProps, b: AppRailProps): boolean {
 
 const Rail = memo(function Rail({
   operator = false,
+  operatorMemory = false,
   view,
   projects,
   allProjects,
@@ -268,7 +271,7 @@ const Rail = memo(function Rail({
   const showNames = useRailNames();
   const showScratchpad = useRailScratchpad();
   const shown = (item: Parameters<typeof railItemShown>[0]) =>
-    railItemShown(item, operator);
+    railItemShown(item, operator, operatorMemory);
 
   const toggleNamesLabel = operator
     ? showNames

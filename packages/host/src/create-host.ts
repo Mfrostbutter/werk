@@ -329,6 +329,8 @@ export async function createHost({
   if (catalogPolicy === 'on-demand') await context.loadCachedCatalog();
   // Cloud may have been turned off since the app last ran with a thread open there.
   context.cloudChanged();
+  // The role may have changed since a chat of another role was left open.
+  context.profileChanged();
   const handlers = hostHandlers(context);
 
   // Show cached routes at once. Refresh their metadata before checking the gateway.

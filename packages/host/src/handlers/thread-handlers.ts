@@ -364,6 +364,8 @@ export function threadHandlers(
       const meta = store.thread(id);
       if (!meta) throw new Error('Thread not found.');
       if (ctx.cloudHidden(meta)) throw new CloudOffError();
+      // Another role's chat is not there for this one.
+      if (ctx.profileHidden(meta)) throw new Error('Thread not found.');
       ctx.activate(meta.workspaceId, id);
       scheduleTopicBackfill(id);
     },
@@ -388,7 +390,7 @@ export function threadHandlers(
 
     prefetchThread(id) {
       const meta = store.thread(id);
-      if (!meta || ctx.cloudHidden(meta)) return;
+      if (!meta || ctx.cloudHidden(meta) || ctx.profileHidden(meta)) return;
       ctx.threads.prefetch(id);
     },
 
@@ -555,7 +557,9 @@ export function threadHandlers(
           named && !named.archivedAt
             ? named
             : threadAfterArchive(
-                store.threads.filter(t => !ctx.cloudHidden(t)),
+                store.threads.filter(
+                  t => !ctx.cloudHidden(t) && !ctx.profileHidden(t),
+                ),
                 leftActive,
               );
 
@@ -691,7 +695,14 @@ export function threadHandlers(
             .map(a => ('path' in a ? basename(a.path) : a.name))
             .join(', ');
 
-        const modelId = settings.modelFor(null)?.id;
+        // Under a profile that lists models, a new chat starts on the one it holds a blank page to.
+        const held = ctx.heldModel(null, workspaceId);
+        const modelId =
+          held && held !== 'app-default'
+            ? held.modelId
+            : settings.modelFor(null)?.id;
+
+        settings.newChatModel = null;
         // It keeps the settings it starts with, so changing them later in Settings only reaches new threads.
         threadId = store.createThread(
           workspaceId,

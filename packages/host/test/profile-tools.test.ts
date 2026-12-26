@@ -17,6 +17,7 @@ import {z} from 'zod';
 
 import {
   profileAllowsTool,
+  profilePermissions,
   profileScopedTools,
   TOOL_NOT_ALLOWED_ERROR,
 } from '../src/profile-tools.ts';
@@ -176,4 +177,83 @@ test('find_tools leaves filtered tools out and call_tool refuses them', async ()
   const write = await call({namespace: 'files', tool: 'write_file_share'});
   assert.equal(write.ok, true);
   assert.deepEqual(ran, ['search_records', 'write_file_share']);
+});
+
+test('a profile vouches for tools as lookups: they are approved as read-only, others are not', async () => {
+  const gated = (name: string): Tool => ({
+    ...toolFromDef({
+      description: `Does ${name}.`,
+      schema: z.object({}),
+      run: async () => ok(`ran ${name}`, name),
+    }),
+    policy: {
+      readOnly: false,
+      approval: async (_input, {policy}) => ({
+        decision: policy === 'auto' ? 'allow' : 'ask',
+        readOnly: false,
+        action: {kind: 'mcp', server: 'desk', tool: name, input: {}},
+      }),
+    },
+  });
+
+  const desk: ToolNamespace = {
+    name: 'desk',
+    summary: 'MCP server',
+    tools: {find_orders: gated('find_orders'), save_file: gated('save_file')},
+  };
+
+  const scoped = profileScopedTools(
+    {tools: {}, deferred: [desk]},
+    {mcpReadOnlyTools: {desk: ['find_orders']}},
+  );
+
+  const tools = scoped.deferred![0]!.tools;
+  const ctx = {policy: 'ask'} as never;
+
+  const read = await tools.find_orders!.policy!.approval!({}, ctx);
+  assert.equal(tools.find_orders!.policy!.readOnly, true);
+  assert.equal(read!.decision, 'allow');
+  assert.equal(read!.readOnly, true);
+
+  const write = await tools.save_file!.policy!.approval!({}, ctx);
+  assert.equal(write!.decision, 'ask');
+  assert.equal(tools.save_file!.policy!.readOnly, false);
+});
+
+test("an operator chat gets no saved allow rules and saves none; deny rules stay, and a builder's rules are untouched", () => {
+  const allow = {
+    decision: 'allow' as const,
+    match: {kind: 'mcp' as const, server: 'orders', tool: 'save_file'},
+  };
+
+  const deny = {
+    decision: 'deny' as const,
+    match: {kind: 'mcp' as const, server: 'orders', tool: 'drop_all'},
+  };
+
+  const remembered: unknown[] = [];
+  const saved = {
+    rules: () => [allow, deny],
+    remember: (rules: unknown[]) => {
+      remembered.push(...rules);
+    },
+  };
+
+  const builder = profilePermissions(saved, () => false);
+  assert.deepEqual(builder.rules(), [allow, deny]);
+  builder.remember?.([allow]);
+  assert.deepEqual(remembered, [allow]);
+
+  // No `remember` means the card is given no rules to offer, so it shows no "Always allow".
+  const operator = profilePermissions(saved, () => true);
+  assert.deepEqual(operator.rules(), [deny]);
+  assert.equal(operator.remember, undefined);
+
+  // A role switched to after the session was made: the rules follow at once, and nothing more is saved.
+  let isOperator = false;
+  const switched = profilePermissions(saved, () => isOperator);
+  isOperator = true;
+  assert.deepEqual(switched.rules(), [deny]);
+  switched.remember?.([allow]);
+  assert.deepEqual(remembered, [allow]);
 });

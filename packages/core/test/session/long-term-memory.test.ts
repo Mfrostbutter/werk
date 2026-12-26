@@ -960,3 +960,171 @@ test('stale pending proposals are excluded from duplicate checks', async () => {
   assert.deepEqual(result.meta, {memoryProposal: {id: 'mp_1'}});
   assert.equal(held.length, 2);
 });
+
+test("a role's memory reads its own notes and the shared ones, writes only its own, and always asks first", async () => {
+  const own: MemoryScope = {kind: 'team', teamId: 'role-desk'};
+  const shared: MemoryScope = {kind: 'team', teamId: 'house-rules'};
+  const at = (id: string, text: string, scope: MemoryScope): MemoryEntry => ({
+    ...entry(id, text),
+    scope,
+  });
+
+  const all = [
+    at('own_1', 'The person checks new orders first', own),
+    at('shared_1', 'Refunds over 200 need a second look', shared),
+    at('user_1', 'Prefers small commits', {kind: 'user'}),
+    at('sys_1', 'Orders sync hourly', {kind: 'system', name: 'crm'}),
+    at('other_1', 'Another role keeps this', {
+      kind: 'team',
+      teamId: 'role-back-office',
+    }),
+  ];
+
+  const asked: MemoryScope[] = [];
+  const applied: {scope: MemoryScope; change: MemoryChange}[] = [];
+  let scopesAsked = 0;
+  let threadsAsked = 0;
+  const store = {
+    find: async ({scopes, text}: {scopes: MemoryScope[]; text?: string}) => {
+      asked.push(...scopes);
+      const keys = new Set(scopes.map(memoryScopeKey));
+
+      return all.filter(
+        e =>
+          keys.has(memoryScopeKey(e.scope)) &&
+          (!text || e.text.toLowerCase().includes(text.toLowerCase())),
+      );
+    },
+    get: async (id: string) => all.find(e => e.id === id),
+    scopes: async () => {
+      scopesAsked++;
+
+      return all.map(e => ({scope: e.scope, count: 1}));
+    },
+    noteReads: async () => {},
+    apply: async (scope: MemoryScope, change: MemoryChange) => {
+      applied.push({scope, change});
+
+      return at('new', 'saved', scope);
+    },
+    watch: () => () => {},
+  } as unknown as MemoryStore;
+
+  const provider = await memoryTools({
+    store,
+    threadId: 't1',
+    project: own,
+    alsoRead: [shared],
+    roleOnly: true,
+    // The app's setting does not reach a role.
+    askFirst: () => false,
+    searchThreads: async () => {
+      threadsAsked++;
+
+      return [];
+    },
+  });
+
+  const tool = provider.tools.memory!;
+  const section = provider.sections![0]!;
+
+  // The context holds the two memories and nothing of the user's own or an outside system's.
+  assert.match(section.context!, /checks new orders first/);
+  assert.match(section.context!, /Refunds over 200/);
+  assert.doesNotMatch(
+    section.context!,
+    /small commits|Orders sync|Another role/,
+  );
+
+  assert.doesNotMatch(section.context!, /Outside systems/);
+  assert.doesNotMatch(section.body!, /past thread|read_history|run_script/);
+  assert.equal(scopesAsked, 0);
+
+  // A search, whatever scope or filter it names, stays in the two.
+  const found = await tool.run(
+    {action: 'search', scope: 'user', system: 'crm', since: '2026-01-01'},
+    {} as never,
+  );
+
+  assert.match(found.output, /\[scope: yours\].*checks new orders first/);
+  assert.match(found.output, /\[scope: read-only\].*Refunds over 200/);
+  assert.doesNotMatch(found.output, /small commits|Orders sync|Another role/);
+  assert.equal(threadsAsked, 0);
+  assert.deepEqual(
+    [...new Set(asked.map(memoryScopeKey))].toSorted(),
+    [memoryScopeKey(shared), memoryScopeKey(own)].toSorted(),
+  );
+
+  // A new note goes to the role's own memory, without a saved file or a moment, and waits for the person.
+  const input = {
+    action: 'remember',
+    scope: 'user',
+    text: 'Calls the supplier on Mondays',
+    artifact: {name: 'calls.sql', body: 'select 1'},
+    when: ['commit'],
+  };
+
+  const approval = await tool.policy.approval!(input, {} as never);
+  assert.equal(approval?.decision, 'ask');
+  assert.equal(approval.needsUser, true);
+  assert.equal(approval.action.kind, 'app');
+  const proposal = approval.action.proposal as {
+    scope: MemoryScope;
+    change: MemoryChange;
+  };
+
+  assert.deepEqual(proposal.scope, own);
+  assert.deepEqual(proposal.change, {
+    kind: 'add',
+    fields: {text: 'Calls the supplier on Mondays', confidence: 'observed'},
+  });
+
+  // The card cannot move it to the user's own memory.
+  assert.throws(
+    () =>
+      approval.revise!({
+        kind: 'app',
+        proposal: {...proposal, domain: 'memory', scope: {kind: 'user'}},
+      } as never),
+    /Only the entry itself/,
+  );
+
+  assert.equal(applied.length, 0);
+  await tool.run(input, {approved: approval.action} as never);
+  assert.deepEqual(
+    applied.map(a => a.scope),
+    [own],
+  );
+
+  // Nothing approved for another memory is saved.
+  await assert.rejects(
+    async () =>
+      tool.run(input, {
+        approved: {
+          kind: 'app',
+          proposal: {...proposal, domain: 'memory', scope: {kind: 'user'}},
+        },
+      } as never),
+    /only this role's own notes/,
+  );
+
+  // A shared note is read-only, and an entry it never read is unknown.
+  for (const entry_id of ['shared_1', 'user_1', 'other_1'])
+    await assert.rejects(
+      async () =>
+        tool.policy.approval!(
+          {action: 'forget', entry_id, reason: entry_id},
+          {} as never,
+        ),
+      /outside the requested or writable scope|No entry/,
+      entry_id,
+    );
+
+  const forget = await tool.policy.approval!(
+    {action: 'forget', entry_id: 'own_1'},
+    {} as never,
+  );
+
+  assert.equal(forget?.decision, 'ask');
+  assert.equal(applied.length, 1);
+});

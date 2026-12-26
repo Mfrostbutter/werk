@@ -73,7 +73,7 @@ import {
 import {composeMemory, type HostMemoryStore} from './composition/memory';
 import {composeMods} from './composition/mods';
 import {composeThreadRoutines} from './composition/thread-routines';
-import {forcedPolicy, sessionTools} from './composition/tools';
+import {forcedPolicy, sessionTools, threadProfile} from './composition/tools';
 import {composeUsage, createTelemetryAiObserver} from './composition/usage';
 import {fileStorage} from './data/file-storage';
 import {PgOrgEventStore} from './data/pg/pg-org-events';
@@ -108,7 +108,13 @@ import {
 import type {SkillWatch} from './memory/skill-watch';
 import {modelPrice} from './model-price';
 import type {ModManager} from './mods/mod-manager';
-import {modelProfile, type ProfileModel, profileModel} from './profile-models';
+import {
+  modelProfile,
+  newChatProfileModel,
+  type ProfileModel,
+  profileModel,
+} from './profile-models';
+import {profileSeesThread} from './profile-threads';
 import {resolveRuntime} from './runtime';
 import {threadEffort} from './runtime';
 import {ScriptRunner} from './scripts/script-runner';
@@ -535,12 +541,17 @@ export class AppContext {
       this.commitTrackers.delete(id);
     };
 
-    store.onCreated = (thread, source) =>
+    store.onCreated = (thread, source) => {
+      // Kept with the thread, so each role lists its own chats.
+      const profileId = this.settings.activeProfile?.id;
+      if (profileId) store.updateThread(thread.id, {profileId});
+
       this.telemetry.track('thread_created', {
         source,
         has_worktree: Boolean(thread.worktreeId),
         is_cloud_sandbox: thread.placement === 'cloud',
       });
+    };
 
     store.onWorktreeAdded = (worktree, source) =>
       this.telemetry.track('worktree_created', {
@@ -813,6 +824,8 @@ export class AppContext {
           remember: rules => this.bots.remember(bot.id, rules),
         };
       },
+      operatorThread: threadId =>
+        threadProfile(this, threadId)?.mode === 'operator',
       middleware: (workspaceId, threadId) => {
         const owner = () => botForThread(this, workspaceId, threadId);
         const list = [
@@ -2023,16 +2036,29 @@ export class AppContext {
 
   /**
    * The model the active profile holds a thread, or a project's blank page, to; undefined when it holds none. A blank
-   * page goes by the model new threads start on.
+   * page goes by the profile's default, unless a model was picked on it.
    */
   heldModel(threadId: string | null, projectId?: string): ProfileModel {
-    return profileModel(
-      modelProfile(this, threadId, projectId),
-      threadId
-        ? this.store.thread(threadId)?.modelId
-        : this.settings.defaultModelId,
-      id => Boolean(this.settings.model(id)),
-      message => this.warnOnce(message),
+    const profile = modelProfile(this, threadId, projectId);
+    const offered = (id: string) => Boolean(this.settings.model(id));
+    const warn = (message: string) => this.warnOnce(message);
+
+    if (threadId)
+      return profileModel(
+        profile,
+        this.store.thread(threadId)?.modelId,
+        offered,
+        warn,
+      );
+
+    const picked = this.settings.newChatModel;
+
+    return newChatProfileModel(
+      profile,
+      picked && picked.profileId === profile?.id ? picked.modelId : undefined,
+      this.settings.defaultModelId,
+      offered,
+      warn,
     );
   }
 
@@ -2105,6 +2131,7 @@ export class AppContext {
         this.settings.profiles,
         this.settings.profilesManaged,
         this.settings.profileSwitcher,
+        this.settings.profilesError,
       ]);
 
     const prevProfile = JSON.stringify(this.settings.activeProfile);
@@ -2116,8 +2143,13 @@ export class AppContext {
       this.threads.applyPolicy();
       if (JSON.stringify(this.settings.activeProfile) !== prevProfile)
         this.mods?.onProfileChanged();
+
       // The managed file is not something a window saved, so windows are told.
-      if (profileView() !== prevView) this.broadcastSettings();
+      if (profileView() !== prevView) {
+        if (this.profileChanged()) void this.broadcastSession();
+        this.broadcastWorkspace();
+        this.broadcastSettings();
+      }
     }
 
     if (await this.refreshMcpConfig?.()) {
@@ -2347,6 +2379,33 @@ export class AppContext {
    */
   cloudHidden(item: {placement?: 'local' | 'cloud'}): boolean {
     return item.placement === 'cloud' && !this.cloud.enabled;
+  }
+
+  /** Whether a thread is another role's, so the active profile neither lists nor opens it; never with profiles off. */
+  profileHidden(thread: {profileId?: string}): boolean {
+    if (this.env.ephemeral || !this.settings.featureFlag('profiles'))
+      return false;
+
+    return !profileSeesThread(
+      this.settings.activeProfile,
+      this.settings.profiles,
+      thread.profileId,
+    );
+  }
+
+  /** Closes the open thread when the active profile may not see it, leaving a blank one. Returns whether it did. */
+  profileChanged(): boolean {
+    const {store} = this;
+    const open = store.thread(store.activeThreadId);
+    if (!open || !this.profileHidden(open)) return false;
+    store.setActive(
+      open.workspaceId,
+      null,
+      null,
+      this.env.cloudOnly ? 'cloud' : 'local',
+    );
+
+    return true;
   }
 
   /**

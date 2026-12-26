@@ -40,6 +40,7 @@ import {gaveUp, isLive, pickupMs, type ThreadRun} from '../data/runs/run-rules';
 import {type InboxItem, ThreadMovedError} from '../data/runs/thread-runs';
 import {type ImageCodec, passthroughImages} from '../env';
 import {editsIn, type PathEdits} from '../git/thread-commit';
+import {profilePermissions} from '../profile-tools';
 import type {Runtime} from '../runtime';
 import type {SettingsStore} from '../stores/settings-store';
 import type {
@@ -236,6 +237,8 @@ export interface ThreadRegistryDeps {
     rules(): PermissionRule[];
     remember(rules: PermissionRule[]): void;
   } | null;
+  /** Whether the thread is an operator profile's chat: saved allow rules are left out and none are saved. */
+  operatorThread?(threadId: string): boolean;
   /** Extra checks on the thread's tool calls, e.g. a bot's limits on its apps. */
   middleware?(workspaceId: string, threadId: string): Middleware[];
   /** Answers messages sent while the agent works at once, e.g. in a bot's chat; see `SessionOptions.quickReply`. */
@@ -1593,24 +1596,27 @@ export class ThreadRegistry {
       ...(middleware?.length && {middleware}),
       quickReply: this.deps.quickReply?.(threadId),
       approvalTimeout: this.deps.approvalTimeout?.(threadId),
-      permissions: {
-        rules: () => [
-          ...(ownRules()?.rules() ?? []),
-          ...rulesForWorkspace(this.deps.settings.rules, meta.workspaceId),
-        ],
-        // A folder outside the workspace is allowed for this workspace, not every workspace.
-        remember: rules => {
-          const own = ownRules();
-          if (own) return own.remember(rules);
-          this.deps.settings.addRules(
-            rules.map(r =>
-              r.match.kind === 'external'
-                ? {...r, match: {...r.match, workspace: meta.workspaceId}}
-                : r,
-            ),
-          );
+      permissions: profilePermissions(
+        {
+          rules: () => [
+            ...(ownRules()?.rules() ?? []),
+            ...rulesForWorkspace(this.deps.settings.rules, meta.workspaceId),
+          ],
+          // A folder outside the workspace is allowed for this workspace, not every workspace.
+          remember: rules => {
+            const own = ownRules();
+            if (own) return own.remember(rules);
+            this.deps.settings.addRules(
+              rules.map(r =>
+                r.match.kind === 'external'
+                  ? {...r, match: {...r.match, workspace: meta.workspaceId}}
+                  : r,
+              ),
+            );
+          },
         },
-      },
+        () => this.deps.operatorThread?.(threadId) ?? false,
+      ),
       history,
       ...(t.open && {open: t.open}),
       pauses: true,

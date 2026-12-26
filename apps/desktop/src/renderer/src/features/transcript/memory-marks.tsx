@@ -33,12 +33,15 @@ const placeOf = (scope: MemoryScope, projectName?: string) =>
       ? scope.name
       : scope.kind === 'group'
         ? (projectName ?? 'This project')
-        : 'This workspace';
+        : scope.kind === 'team'
+          ? 'Your notes'
+          : 'This workspace';
 
 const WHERE: Record<string, string> = {
   yours: 'Yours',
   project: 'This workspace',
   'named-project': 'This project',
+  role: 'This role',
 };
 
 function Row({

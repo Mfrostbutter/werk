@@ -28,6 +28,7 @@ const tools = new Map();
 let pickAnswer = 'approve';
 let promptAnswer = '';
 let prompts = 0;
+let lastPrompt = null;
 const opened = [];
 let confirmAnswer = true;
 let confirms = 0;
@@ -51,7 +52,7 @@ const ctx = {
         callbackPrefixes: `http://127.0.0.1:${CB_PORT}/`,
         channels:
           'urgent,review,orders,orders-desk/approvals,orders-desk/orders,orders-desk/other',
-        audiences: 'Desk=orders',
+        audiences: 'Order desk=orders',
         popupChannels: 'urgent',
         urgentChannels: 'urgent',
         retentionDays: 30,
@@ -72,15 +73,15 @@ const ctx = {
     openRailPage: () => {},
     openExternal: async url => opened.push(url),
     pick: async () => pickAnswer,
-    prompt: async () => (prompts++, promptAnswer),
+    prompt: async input => (prompts++, (lastPrompt = input), promptAnswer),
     confirm: async () => (confirms++, confirmAnswer),
   },
   bots: {
     all: () => [
       {name: 'IT ops', threadId: 't1'},
-      {name: 'Desk', threadId: 't2'},
+      {name: 'Order desk', threadId: 't2'},
     ],
-    ofThread: id => ({t1: {name: 'IT ops'}, t2: {name: 'Desk'}})[id],
+    ofThread: id => ({t1: {name: 'IT ops'}, t2: {name: 'Order desk'}})[id],
     deliver: (threadId, m) => delivered.push({threadId, ...m}),
   },
   profile: {
@@ -640,6 +641,52 @@ await test('a request that asks for a note records it, and cancelling the note l
 
   assert.equal((await rpc.get('review')({id: plain})).ok, true);
   assert.equal(prompts, before);
+});
+
+await test('a draft is edited before release, and only the first choice releases it', async () => {
+  const draft = 'Hello Sam,\n\nYour order ships Friday.';
+  const {id} = await (
+    await post({
+      text: 'Message to a customer',
+      channel: 'orders',
+      actions,
+      draft,
+    })
+  ).json();
+
+  assert.equal(ctx.storage.get('messages').find(x => x.id === id).draft, draft);
+  pickAnswer = 'approve';
+  promptAnswer = null;
+  assert.equal((await rpc.get('review')({id})).error, 'left open');
+  assert.equal(lastPrompt.defaultValue, draft);
+  assert.equal(lastPrompt.multiline, true);
+  promptAnswer = 'Hello Sam,\n\nYour order ships Monday.';
+  assert.equal((await rpc.get('review')({id})).ok, true);
+  const m = ctx.storage.get('messages').find(x => x.id === id);
+  assert.equal(m.final_text, 'Hello Sam,\n\nYour order ships Monday.');
+  const got = await (
+    await fetch(`${base}/v1/messages/${id}`, {
+      headers: {authorization: `Bearer ${TOKEN}`},
+    })
+  ).json();
+
+  assert.equal(got.final_text, m.final_text);
+  const other = (
+    await (
+      await post({text: 'Second message', channel: 'orders', actions, draft})
+    ).json()
+  ).id;
+
+  const before = prompts;
+  pickAnswer = actions[1].id;
+  assert.equal((await rpc.get('review')({id: other})).ok, true);
+  assert.equal(prompts, before);
+  assert.equal(
+    ctx.storage.get('messages').find(x => x.id === other).final_text,
+    undefined,
+  );
+
+  pickAnswer = 'approve';
 });
 
 await test('a pop-up shows a short plain summary, not markup', async () => {

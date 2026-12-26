@@ -10,6 +10,7 @@ import {
   assertProfileAllowsModel,
   MODEL_NOT_ALLOWED_ERROR,
   modelProfile,
+  newChatProfileModel,
   profileModel,
 } from '../src/profile-models.ts';
 import {testEnv} from './host-env.ts';
@@ -52,6 +53,59 @@ test('a chat on a listed model keeps it; any other falls to the default, then th
 
   assert.deepEqual(
     profileModel({...support, defaultModel: undefined}, 'b/other', all, quiet),
+    support.models[0],
+  );
+});
+
+test("a new chat starts on the profile's default; a model picked on the blank page wins, and the app's own default only without one", () => {
+  // The app last started threads on the small model: the profile's default still wins.
+  assert.deepEqual(
+    newChatProfileModel(support, undefined, 'a/small', all, quiet),
+    support.models[1],
+  );
+
+  assert.deepEqual(
+    newChatProfileModel(support, 'a/small', 'a/large', all, quiet),
+    support.models[0],
+  );
+
+  // A pick the profile does not list counts for nothing.
+  assert.deepEqual(
+    newChatProfileModel(support, 'b/other', 'a/small', all, quiet),
+    support.models[1],
+  );
+
+  const noDefault = {...support, defaultModel: undefined};
+  assert.deepEqual(
+    newChatProfileModel(noDefault, undefined, 'a/large', all, quiet),
+    support.models[1],
+  );
+
+  assert.deepEqual(
+    newChatProfileModel(noDefault, undefined, 'b/other', all, quiet),
+    support.models[0],
+  );
+
+  // A default the app offers no model for is skipped.
+  assert.deepEqual(
+    newChatProfileModel(
+      support,
+      undefined,
+      'a/small',
+      id => id === 'a/small',
+      quiet,
+    ),
+    support.models[0],
+  );
+
+  assert.equal(
+    newChatProfileModel(null, 'a/small', 'a/small', all, quiet),
+    undefined,
+  );
+
+  // An existing chat keeps its stored model when the profile lists it.
+  assert.deepEqual(
+    profileModel(support, 'a/small', all, quiet),
     support.models[0],
   );
 });
@@ -315,4 +369,32 @@ test('changing a thread to a model off the list is refused and leaves the thread
   });
 
   assert.equal(app.store.thread(thread.id)!.modelId, app.sonnet);
+});
+
+test('a model picked on the blank page under a profile is kept for the next chat only, by profile', async () => {
+  const app = await heldApp([]);
+  app.setProfile([{modelId: app.haiku}, {modelId: app.sonnet}], app.haiku);
+
+  app.apply({type: 'settings.selectModel', modelId: app.sonnet});
+  assert.deepEqual(app.settings.newChatModel, {
+    profileId: 'p1',
+    modelId: app.sonnet,
+  });
+
+  // A pick in a thread is that thread's, and is not kept for new chats.
+  app.settings.newChatModel = null;
+  const thread = app.start(app.haiku);
+  app.apply({
+    type: 'settings.selectModel',
+    modelId: app.sonnet,
+    threadId: thread.id,
+  });
+
+  assert.equal(app.settings.newChatModel, null);
+  assert.equal(app.store.thread(thread.id)?.modelId, app.sonnet);
+
+  // Without a model list there is nothing to hold.
+  app.settings.update({activeProfileId: null});
+  app.apply({type: 'settings.selectModel', modelId: app.sonnet});
+  assert.equal(app.settings.newChatModel, null);
 });

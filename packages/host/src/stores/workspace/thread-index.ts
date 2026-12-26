@@ -43,6 +43,7 @@ export type ThreadPatch = Partial<
     | 'effort'
     | 'fast'
     | 'privateTo'
+    | 'profileId'
     | 'owner'
     | 'placement'
     | 'topics'

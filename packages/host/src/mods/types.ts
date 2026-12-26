@@ -156,6 +156,10 @@ export interface ModPromptInput {
   placeholder?: string;
   defaultValue?: string;
   confirmLabel?: string;
+  /** Draws a text area for longer text, such as a draft to edit. */
+  multiline?: boolean;
+  /** The text can't be sent empty: the button waits for some, and a line under the box says so. */
+  required?: boolean;
 }
 
 export interface ModDeliverMessage {

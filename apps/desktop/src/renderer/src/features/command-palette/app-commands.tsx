@@ -46,6 +46,7 @@ import {modIcon, runModAction} from '@/features/mods';
 import {profilePickerModels} from '@/features/profiles/profile-form';
 import {
   operatorKeepsCommand,
+  operatorMemoryProfile,
   operatorMode,
 } from '@/features/settings/operator-mode';
 import {
@@ -844,5 +845,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     ...threadMatches,
   ];
 
-  return operator ? all.filter(operatorKeepsCommand) : all;
+  const roleMemory = Boolean(operatorMemoryProfile(a.settings));
+
+  return operator ? all.filter(c => operatorKeepsCommand(c, roleMemory)) : all;
 }

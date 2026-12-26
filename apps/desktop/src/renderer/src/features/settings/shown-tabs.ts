@@ -63,7 +63,10 @@ export function shownTabs<T extends {id: string}>(
   });
 }
 
-/** The Settings tabs an operator profile hides: what configures the tools and the agent, not how the app looks. */
+/**
+ * The Settings tabs an operator profile hides: what configures the tools, the agent and the roles, and what resets
+ * or imports data, not how the app looks.
+ */
 export const OPERATOR_HIDDEN_TABS: readonly string[] = [
   'agent',
   'terminal',
@@ -72,6 +75,8 @@ export const OPERATOR_HIDDEN_TABS: readonly string[] = [
   'models',
   'skills',
   'flags',
+  'profiles',
+  'advanced',
 ];
 
 /** The tabs left in operator mode; all of them otherwise. */

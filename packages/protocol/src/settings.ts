@@ -1,5 +1,6 @@
 import {z} from 'zod';
 
+import {type MemoryScope, SYSTEM_NAME} from './long-term-memory.ts';
 import {PermissionRule} from './permissions.ts';
 
 export const VoiceInputMode = z.enum(['live', 'ptt']);
@@ -321,6 +322,33 @@ export const MAX_PROFILE_TOOL_SERVERS = 200;
 /** The most tools a profile allows of one MCP server. */
 export const MAX_PROFILE_SERVER_TOOLS = 500;
 
+/** The most shared memories a profile reads; with its own, one memory query's worth. */
+export const MAX_PROFILE_SHARED_MEMORIES = 9;
+
+/** What starts the name of the memory a role keeps for itself; no shared memory is named so. */
+export const ROLE_MEMORY_PREFIX = 'role-';
+
+/** The long-term memory an operator role gets. */
+export const ProfileMemory = z.strictObject({
+  /** The person may save and recall their own notes under this role. */
+  own: z.boolean(),
+  /** Shared memories the role reads and never writes, by name: lowercase words joined by -. */
+  shared: z
+    .array(
+      z
+        .string()
+        .min(1)
+        .max(60)
+        .regex(SYSTEM_NAME)
+        .refine(name => !name.startsWith(ROLE_MEMORY_PREFIX), {
+          message: `A shared memory's name does not start with "${ROLE_MEMORY_PREFIX}".`,
+        }),
+    )
+    .max(MAX_PROFILE_SHARED_MEMORIES)
+    .optional(),
+});
+export type ProfileMemory = z.infer<typeof ProfileMemory>;
+
 /** A role the user works under: what ordinary chats get while it is the active one. */
 export const Profile = z
   .strictObject({
@@ -345,6 +373,19 @@ export const Profile = z
         message: `At most ${MAX_PROFILE_TOOL_SERVERS} servers.`,
       })
       .optional(),
+    /**
+     * Tools of an MCP server the administrator vouches for as lookups, by server name: they are approved like a tool
+     * whose server marks it read-only. For servers that cannot send that mark.
+     */
+    mcpReadOnlyTools: z
+      .record(
+        z.string().min(1).max(200),
+        z.array(z.string().min(1).max(200)).max(MAX_PROFILE_SERVER_TOOLS),
+      )
+      .refine(m => Object.keys(m).length <= MAX_PROFILE_TOOL_SERVERS, {
+        message: `At most ${MAX_PROFILE_TOOL_SERVERS} servers.`,
+      })
+      .optional(),
     /** Free-form tags mods can read, e.g. `inbox:orders`. */
     labels: z.array(z.string().min(1).max(100)).max(50).optional(),
     /** The one n8n project this role works in, for mods to key messages on. */
@@ -356,6 +397,8 @@ export const Profile = z
       .optional(),
     /** `operator` takes the shell, file and code tools away from chats; absent means `builder`. */
     mode: ProfileMode.optional(),
+    /** An operator role's long-term memory; absent means none. A builder keeps the app's memory whatever this says. */
+    memory: ProfileMemory.optional(),
     /**
      * The only models chats may run on, each at its own fixed effort, context limit and speed; absent allows every
      * model. `modelId` is a model's id as the composer's picker has it.
@@ -374,6 +417,31 @@ export const Profile = z
     },
   );
 export type Profile = z.infer<typeof Profile>;
+
+/** The memories an operator role works with: its own notes, and the shared ones it only reads. */
+export interface ProfileMemoryScopes {
+  own: MemoryScope;
+  shared: MemoryScope[];
+}
+
+/**
+ * An operator profile's memory scopes, or undefined when it has no memory: a builder, `memory.own` off, or an id
+ * that cannot name a scope (not lowercase words joined by -, or over 70 characters).
+ */
+export function profileMemoryScopes(
+  profile: Pick<Profile, 'id' | 'mode' | 'memory'> | null | undefined,
+): ProfileMemoryScopes | undefined {
+  if (profile?.mode !== 'operator' || !profile.memory?.own) return undefined;
+  if (profile.id.length > 70 || !SYSTEM_NAME.test(profile.id)) return undefined;
+
+  return {
+    own: {kind: 'team', teamId: `${ROLE_MEMORY_PREFIX}${profile.id}`},
+    shared: [...new Set(profile.memory.shared ?? [])].map(teamId => ({
+      kind: 'team',
+      teamId,
+    })),
+  };
+}
 
 /** The managed file that assigns profiles, kept beside the settings file. */
 export const MANAGED_PROFILES_FILE = 'managed-profiles.json';
@@ -488,6 +556,8 @@ export const SettingsView = z.object({
   profilesManaged: z.boolean(),
   /** Whether the user may switch profile: always when not managed, else only when the managed file allows it. */
   profileSwitcher: z.boolean(),
+  /** Set while the managed profiles file is there and can't be used: the app shows a blocking page in place of itself. */
+  profilesError: z.object({file: z.string(), reason: z.string()}).optional(),
   /** The app's theme: `n8n`, or the folder name of one of the user's themes in `~/.n8n-loop/themes`. */
   theme: z.string(),
   /** The app's file icon theme: `default`, or the folder name of a pack in `~/.n8n-werk/icon-themes`. */

@@ -42,9 +42,13 @@ function toSections(text) {
       if (!line) continue;
     }
 
-    const bullet = line.match(/^(?:[-*\u2022]|\d+[.)])\s+(.*)$/);
-    const body = clean(bullet ? bullet[1] : line);
-    if (body) cur.lines.push(bullet ? `\u2022 ${body}` : body);
+    const num = line.match(/^(\d+)[.)]\s+(.*)$/);
+    const bullet = num ? null : line.match(/^[-*\u2022]\s+(.*)$/);
+    const body = clean(num ? num[2] : bullet ? bullet[1] : line);
+    if (body)
+      cur.lines.push(
+        num ? `${num[1]}. ${body}` : bullet ? `\u2022 ${body}` : body,
+      );
   }
 
   push();
@@ -57,7 +61,7 @@ function toSections(text) {
 // A short plain line for a pop-up: the first section, then the start of the next, without markup.
 function toSummary(text, max = 200) {
   const [first, second] = toSections(text);
-  const strip = l => l.replace(/^\u2022\s*/, '');
+  const strip = l => l.replace(/^(?:\u2022|\d+\.)\s*/, '');
   const parts = [
     ...(first?.lines ?? []).map(strip),
     ...(second?.lines ?? []).slice(0, 3).map(strip),
@@ -67,6 +71,23 @@ function toSummary(text, max = 200) {
 
   return line.length > max ? `${line.slice(0, max - 1).trimEnd()}\u2026` : line;
 }
+
+// A local date and time for a row; the date is left out for today.
+function when(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const time = d.toLocaleTimeString(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+
+  if (d.toDateString() === new Date().toDateString()) return time;
+
+  return `${d.toLocaleDateString(undefined, {month: 'short', day: 'numeric'})}, ${time}`;
+}
+
+// Longest a sender may ask a request to wait: seven days.
+const MAX_EXPIRY_S = 7 * 86_400;
 
 export default {
   async onStart(ctx) {
@@ -102,7 +123,7 @@ export default {
     const alarms = channel =>
       covers(new Set(list('urgentChannels', 'urgent')), channel);
 
-    // Bot name -> channels it may see, from "Desk=orders; IT ops=urgent,review".
+    // Bot name -> channels it may see, from "Order desk=orders; IT ops=urgent,review".
     const audiences = () => {
       const map = new Map();
 
@@ -167,6 +188,7 @@ export default {
       status: m.status,
       decision: m.decision ?? null,
       note: m.note || null,
+      final_text: m.final_text ?? null,
       decided_at: m.decided_at ?? null,
       dedupe_key: m.dedupe_key || null,
     });
@@ -300,7 +322,7 @@ export default {
     };
 
     // Closes a pending request with the person's choice, or as expired.
-    const decide = (id, action, note = '') => {
+    const decide = (id, action, note = '', finalText = null) => {
       const m = find(id);
       if (!m || m.status !== 'pending')
         return {ok: false, error: 'not pending'};
@@ -310,6 +332,7 @@ export default {
       m.status = action === 'expired' ? 'expired' : 'answered';
       m.decision = action;
       if (note) m.note = clean(note, 1000);
+      if (finalText !== null) m.final_text = clean(finalText, 8000);
       m.decided_at = new Date().toISOString();
       clearTimeout(timers.get(id));
       timers.delete(id);
@@ -473,11 +496,11 @@ export default {
           json: {error: 'callback_url is not in the allowed list'},
         };
 
-      const minutes = Number(setting('expiryMinutes', 30));
+      const minutes = Number(setting('expiryMinutes', 240));
       const asked = Number(body.expires_in_s);
       const seconds =
         Number.isFinite(asked) && asked > 0
-          ? Math.min(asked, 86_400)
+          ? Math.min(asked, MAX_EXPIRY_S)
           : minutes * 60;
 
       const m = {
@@ -493,6 +516,9 @@ export default {
         dedupe_key: dedupe,
         actions,
         callback_url: url,
+        // A draft the person may edit before the first choice releases it.
+        ...(actions.length &&
+          clean(body.draft, 8000) && {draft: clean(body.draft, 8000)}),
         // 'optional' or 'required' offers a note box after the choice.
         ...(actions.length &&
           body.note && {
@@ -656,6 +682,19 @@ export default {
           : done(),
       );
 
+    // Tells the person an answer was not sent; the request stays open.
+    const notSent = (m, why) => {
+      ctx.ui.notify({
+        id: `${m.id}-open`,
+        title: `Not sent: ${m.title}`,
+        detail: `${why} The request is still waiting for you.`,
+        tone: 'warn',
+        durationMs: 8000,
+      });
+
+      return {ok: false, error: 'left open'};
+    };
+
     // The only way to answer: a dialog the person clicks. No RPC takes an answer directly, since agents can call RPCs.
     ctx.rpc.handle('review', async payload => {
       const m = find(payload?.id);
@@ -663,12 +702,12 @@ export default {
         return {ok: false, error: 'not pending'};
       const choice = await ctx.ui.pick({
         title: m.title,
-        message: `#${short(m.channel ?? 'review')}, from ${m.source}\n\n${toSections(
+        message: `#${short(m.channel ?? 'review')}, from ${m.source}${m.expires_at ? `\nAnswer by ${when(m.expires_at)}` : ''}\n\n${toSections(
           m.text,
         )
           .map(sec => [sec.label, ...sec.lines].filter(Boolean).join('\n'))
           .join('\n\n')
-          .slice(0, 1900)}`,
+          .slice(0, 1850)}`,
         // The first choice is the main one; `tone` draws them as buttons where the app supports it.
         options: m.actions.map((a, i) => ({
           value: a.id,
@@ -678,10 +717,28 @@ export default {
       });
 
       if (!choice) return {ok: false, error: 'left open'};
-      if (!m.note_mode) return decide(m.id, choice);
+      const label = m.actions.find(a => a.id === choice)?.label ?? choice;
+
+      // The first choice releases the draft: the person edits it first, and cancelling leaves the request open.
+      let finalText = null;
+
+      if (m.draft && choice === m.actions[0].id) {
+        finalText = await ctx.ui.prompt({
+          title: `${label}: ${m.title}`,
+          message: 'Edit the text if needed. It is released as shown here.',
+          defaultValue: m.draft,
+          confirmLabel: label,
+          multiline: true,
+          required: true,
+        });
+
+        if (finalText === null) return {ok: false, error: 'left open'};
+        if (!String(finalText).trim()) return notSent(m, 'The text was empty.');
+      }
+
+      if (!m.note_mode) return decide(m.id, choice, '', finalText);
 
       // Cancelling the note box leaves the request open.
-      const label = m.actions.find(a => a.id === choice)?.label ?? choice;
       const note = await ctx.ui.prompt({
         title: `${label}: ${m.title}`,
         message:
@@ -690,12 +747,14 @@ export default {
             : 'Add a note for the record, or leave it empty.',
         placeholder: 'For example: approved as a one-off exception',
         confirmLabel: label,
+        ...(m.note_mode === 'required' && {required: true}),
       });
 
-      if (note === null || (m.note_mode === 'required' && !String(note).trim()))
-        return {ok: false, error: 'left open'};
+      if (note === null) return {ok: false, error: 'left open'};
+      if (m.note_mode === 'required' && !String(note).trim())
+        return notSent(m, 'A note is needed.');
 
-      return decide(m.id, choice, String(note).trim());
+      return decide(m.id, choice, String(note).trim(), finalText);
     });
 
     // Archiving is free; every delete asks the person first.
@@ -993,6 +1052,27 @@ export default {
             sections.push(`${key}l`);
           }
 
+          // The draft shows as written; once released, the text that went out replaces it.
+          if (m.draft) {
+            const lines = String(m.final_text ?? m.draft)
+              .split(/\r?\n/)
+              .filter(l => l.trim())
+              .slice(0, 60)
+              .map((text, j) => {
+                elements[`${key}dr${j}`] = {type: 'Text', props: {text}};
+
+                return `${key}dr${j}`;
+              });
+
+            elements[`${key}dr`] = {
+              type: 'Section',
+              props: {label: m.final_text ? 'Released text' : 'Draft'},
+              children: lines,
+            };
+
+            sections.push(`${key}dr`);
+          }
+
           if (m.note) {
             elements[`${key}nt`] = {type: 'Text', props: {text: m.note}};
             elements[`${key}n`] = {
@@ -1034,7 +1114,7 @@ export default {
                 label: `#${short(channel)}`,
                 ...(alarms(channel) && {tone: 'bad'}),
               },
-              sub: `from ${m.source}, ${m.received_at.slice(0, 16).replace('T', ' ')} UTC`,
+              sub: `from ${m.source}, ${when(m.received_at)}${waiting && m.expires_at ? ` \u00b7 answer by ${when(m.expires_at)}` : ''}`,
               mark: {
                 icon: waiting ? 'clock' : 'check',
                 ...(waiting && {tone: 'warn'}),

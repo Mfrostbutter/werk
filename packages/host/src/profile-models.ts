@@ -46,6 +46,25 @@ export function profileModel(
   );
 }
 
+/**
+ * The entry a new chat starts on under a profile: the model picked for it on the blank page, else the profile's
+ * default, else the one the app starts new threads on when the profile lists it, else its first.
+ */
+export function newChatProfileModel(
+  profile: Pick<Profile, 'name' | 'models' | 'defaultModel'> | null | undefined,
+  pickedModelId: string | null | undefined,
+  appDefaultModelId: string | null | undefined,
+  offered: (modelId: string) => boolean,
+  warn: (message: string) => void = console.warn,
+): ProfileModel {
+  const entries = offeredProfileModels(profile, offered);
+  const start = [pickedModelId, profile?.defaultModel, appDefaultModelId].find(
+    id => id && entries?.some(m => m.modelId === id),
+  );
+
+  return profileModel(profile, start, offered, warn);
+}
+
 /** Throws when a profile that lists models is asked for one it does not list. A profile with none offered refuses nothing. */
 export function assertProfileAllowsModel(
   profile: Pick<Profile, 'models'> | null | undefined,

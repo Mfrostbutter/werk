@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {after, test} from 'node:test';
 
 import {ok, requestPreamble, toolFromDef} from '@n8n-werk/core';
-import {SettingsRequest} from '@n8n-werk/protocol';
+import {type MemoryScope, SettingsRequest} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import {toModProfileInfo} from '../src/composition/mods.ts';
@@ -17,8 +17,14 @@ import {
   threadMcpServers,
 } from '../src/composition/tools.ts';
 import {createHost} from '../src/index.ts';
+import {profileSeesThread} from '../src/profile-threads.ts';
 import {TOOL_NOT_ALLOWED_ERROR} from '../src/profile-tools.ts';
-import {PROFILES_MANAGED_ERROR} from '../src/stores/settings-store.ts';
+import {
+  nextManagedProfiles,
+  PROFILES_MANAGED_ERROR,
+  readManagedProfiles,
+  UNREADABLE_PROFILE,
+} from '../src/stores/settings-store.ts';
 import {testEnv} from './host-env.ts';
 
 const tempDirs: string[] = [];
@@ -656,4 +662,456 @@ test('mods get the profile project when there is one, and no key when there is n
       project: {id: 'proj-1', name: 'Orders'},
     },
   );
+});
+
+test("an operator profile with a memory gets its own notes and the shared ones it reads, asked first; others get today's", async () => {
+  const {host, ctx, project, thread} = await profileHost('role-memory');
+
+  try {
+    const add = (scope: MemoryScope, text: string) =>
+      ctx.memory.apply(
+        scope,
+        {kind: 'add', fields: {text, confidence: 'observed'}},
+        'user',
+      );
+
+    await add({kind: 'user'}, 'Prefers small commits');
+    await add({kind: 'project', projectId: project.id}, 'Run tests first');
+    await add({kind: 'system', name: 'crm'}, 'Orders sync hourly');
+    await add({kind: 'team', teamId: 'house-rules'}, 'Refunds need a look');
+    await add({kind: 'team', teamId: 'role-desk'}, 'Desk checks orders first');
+    await add({kind: 'team', teamId: 'role-back'}, 'Back files the returns');
+
+    host.handlers.updateSettings({
+      // Saved at once for a builder; a role is asked all the same.
+      memoryAskFirst: false,
+      profiles: [
+        {
+          id: 'desk',
+          name: 'Desk',
+          mode: 'operator',
+          memory: {own: true, shared: ['house-rules']},
+        },
+        {id: 'back', name: 'Back', mode: 'operator', memory: {own: true}},
+        {id: 'plain', name: 'Plain', mode: 'operator'},
+        {
+          id: 'off',
+          name: 'Off',
+          mode: 'operator',
+          memory: {own: false, shared: ['house-rules']},
+        },
+        {id: 'build', name: 'Automation', memory: {own: true}},
+      ],
+      activeProfileId: 'desk',
+    });
+
+    const chat = async (profileId: string) => {
+      host.handlers.updateSettings({activeProfileId: profileId});
+      const provider = await sessionTools(ctx)(project.id, thread.id);
+
+      return {
+        provider,
+        offered: requestPreamble(provider).tools.map(t => t.name),
+        memory: provider.sections?.find(s => s.slot === 'memory')?.context,
+        tool: provider.tools.memory,
+      };
+    };
+
+    const desk = await chat('desk');
+    assert.equal(desk.provider.omitBuiltins, true);
+    assert.ok(desk.offered.includes('memory'));
+    for (const tool of CODING_TOOLS)
+      assert.ok(!desk.offered.includes(tool), `${tool} is offered`);
+    assert.ok(!desk.offered.includes('query_memory'));
+    assert.match(desk.memory!, /Desk checks orders first/);
+    assert.match(desk.memory!, /Refunds need a look/);
+    assert.doesNotMatch(
+      desk.memory!,
+      /small commits|Run tests first|Orders sync|Back files/,
+    );
+
+    const everything = await desk.tool!.run({action: 'search'}, {} as never);
+    assert.match(everything.output, /Desk checks orders first/);
+    assert.match(everything.output, /Refunds need a look/);
+    assert.doesNotMatch(
+      everything.output,
+      /small commits|Run tests first|Orders sync|Back files|Past threads/,
+    );
+
+    // A new note waits for the person, and lands in the role's own memory.
+    const input = {action: 'remember', text: 'Desk calls the supplier'};
+    const approval = await desk.tool!.policy.approval!(input, {} as never);
+    assert.equal(approval?.decision, 'ask');
+    assert.equal(approval.needsUser, true);
+    await desk.tool!.run(input, {approved: approval.action} as never);
+    const saved = await ctx.memory.find({
+      scopes: [{kind: 'user'}, {kind: 'team', teamId: 'role-desk'}],
+      text: 'supplier',
+    });
+
+    assert.deepEqual(
+      saved.map(e => e.scope),
+      [{kind: 'team', teamId: 'role-desk'}],
+    );
+
+    // Another role has its own notes and none of the first one's, nor a shared memory it was not given.
+    const back = await chat('back');
+    assert.match(back.memory!, /Back files the returns/);
+    assert.doesNotMatch(
+      back.memory!,
+      /Desk|Refunds|small commits|Run tests first|Orders sync/,
+    );
+
+    const theirs = await back.tool!.run(
+      {action: 'search', query: 'Desk'},
+      {} as never,
+    );
+
+    assert.doesNotMatch(theirs.output, /Desk/);
+
+    // Without `memory`, or with `own` off, an operator has no memory at all.
+    for (const id of ['plain', 'off']) {
+      const none = await chat(id);
+      assert.ok(!none.offered.includes('memory'), id);
+      assert.equal(none.memory, undefined, id);
+    }
+
+    // A builder keeps the app's memory, whatever its profile says of a role's.
+    const builder = await chat('build');
+    assert.ok(builder.offered.includes('memory'));
+    assert.match(builder.memory!, /Prefers small commits/);
+    assert.match(builder.memory!, /Run tests first/);
+    assert.doesNotMatch(builder.memory!, /Desk|Back files|Refunds/);
+    const direct = await builder.tool!.policy.approval!(
+      {action: 'remember', text: 'Builds run nightly'},
+      {} as never,
+    );
+
+    assert.equal(direct?.decision, 'allow');
+  } finally {
+    await host.dispose();
+  }
+});
+
+const desks = {
+  profiles: [
+    {id: 'desk', name: 'Desk', mode: 'operator'},
+    {id: 'back', name: 'Back office', mode: 'operator'},
+    {id: 'it', name: 'IT operations'},
+  ],
+  assigned: 'desk',
+  switcher: true,
+};
+
+test('a managed file that cannot be used reads as an error with its reason; no file reads as nothing', () => {
+  assert.equal(readManagedProfiles(undefined), null);
+  assert.deepEqual(readManagedProfiles('{ bad'), {
+    error: 'The file is not valid JSON.',
+  });
+
+  const unknownField = readManagedProfiles(
+    JSON.stringify({
+      ...desks,
+      profiles: [{id: 'desk', name: 'Desk', extra: 1}],
+    }),
+  );
+
+  assert.ok(unknownField && 'error' in unknownField);
+  assert.match(unknownField.error, /^profiles\.0: /);
+
+  const wrongId = readManagedProfiles(
+    JSON.stringify({...desks, assigned: 'nobody'}),
+  );
+
+  assert.deepEqual(wrongId, {
+    error: '`assigned` must be the id of one of the profiles.',
+  });
+
+  const good = readManagedProfiles(JSON.stringify(desks));
+  assert.ok(good && 'profiles' in good);
+  assert.equal(good.profiles.assigned, 'desk');
+});
+
+test('a bad managed file keeps the last good one; with none it holds everyone to a profile with no tools', () => {
+  const good = readManagedProfiles(JSON.stringify(desks));
+  assert.ok(good && 'profiles' in good);
+  const none = {managed: null, error: null};
+  const bad = {error: 'The file is not valid JSON.'};
+
+  // At start, nothing was read before.
+  const blocked = nextManagedProfiles(bad, none);
+  assert.equal(blocked.error, bad.error);
+  assert.deepEqual(blocked.managed, {
+    profiles: [UNREADABLE_PROFILE],
+    assigned: UNREADABLE_PROFILE.id,
+  });
+
+  assert.equal(UNREADABLE_PROFILE.mode, 'operator');
+  assert.deepEqual(UNREADABLE_PROFILE.mcpServers, []);
+  assert.deepEqual(UNREADABLE_PROFILE.skills, []);
+
+  // A live reload that fails changes nothing.
+  const loaded = nextManagedProfiles(good, none);
+  assert.deepEqual(loaded, {managed: good.profiles, error: null});
+  assert.equal(nextManagedProfiles(bad, loaded), loaded);
+
+  // Still bad while blocked: blocked with the new reason. A good file ends it.
+  assert.equal(nextManagedProfiles({error: 'other'}, blocked).error, 'other');
+  assert.deepEqual(nextManagedProfiles(good, blocked), loaded);
+  // A missing file turns the feature off, as before.
+  assert.deepEqual(nextManagedProfiles(null, loaded), none);
+  assert.deepEqual(nextManagedProfiles(null, blocked), none);
+});
+
+test('a managed file that is there and unusable never gives the builder app, at start or on a reload', async () => {
+  const {host, ctx, thread, dataDir} = await profileHost(
+    'unreadable',
+    dataDir => writeFileSync(join(dataDir, 'managed-profiles.json'), '{ bad'),
+    {},
+  );
+
+  const file = join(dataDir, 'managed-profiles.json');
+
+  try {
+    const view = await host.handlers.getSettings();
+    assert.deepEqual(view.profilesError, {
+      file,
+      reason: 'The file is not valid JSON.',
+    });
+
+    assert.equal(view.profilesManaged, true);
+    assert.equal(view.profileSwitcher, false);
+    assert.equal(view.featureFlags.profiles, true);
+    assert.deepEqual(view.profiles, [UNREADABLE_PROFILE]);
+    assert.equal(view.activeProfileId, UNREADABLE_PROFILE.id);
+    assert.equal(ctx.settings.activeProfile?.mode, 'operator');
+    assert.equal(forcedPolicy(ctx, thread.id), 'ask');
+    assert.throws(
+      () => host.handlers.updateSettings({activeProfileId: null}),
+      new Error(PROFILES_MANAGED_ERROR),
+    );
+
+    // The wrong assigned id is no better.
+    writeFileSync(file, JSON.stringify({...desks, assigned: 'nobody'}));
+    await ctx.syncFromDisk();
+    assert.match(
+      (await host.handlers.getSettings()).profilesError?.reason ?? '',
+      /assigned/,
+    );
+
+    // A good file ends it.
+    writeFileSync(file, JSON.stringify(desks));
+    await ctx.syncFromDisk();
+    const fixed = await host.handlers.getSettings();
+    assert.equal(fixed.profilesError, undefined);
+    assert.equal(fixed.activeProfileId, 'desk');
+
+    // A later bad edit keeps what was read: the same roles, and no blocking page.
+    writeFileSync(file, '{ "profiles": [');
+    await ctx.syncFromDisk();
+    const kept = await host.handlers.getSettings();
+    assert.equal(kept.profilesError, undefined);
+    assert.equal(kept.activeProfileId, 'desk');
+    assert.deepEqual(
+      kept.profiles.map(p => p.id),
+      ['desk', 'back', 'it'],
+    );
+
+    // Removing the file turns the feature off, as before.
+    rmSync(file);
+    await ctx.syncFromDisk();
+    const off = await host.handlers.getSettings();
+    assert.equal(off.profilesManaged, false);
+    assert.equal(off.profilesError, undefined);
+    assert.equal(ctx.settings.activeProfile, null);
+  } finally {
+    await host.dispose();
+  }
+});
+
+test("an operator sees only threads made under its own profile; other profiles see untagged ones and each other's", () => {
+  const [desk, back, it] = desks.profiles as {id: string; mode?: 'operator'}[];
+  const all = [desk!, back!, it!];
+
+  assert.equal(profileSeesThread(desk, all, 'desk'), true);
+  assert.equal(profileSeesThread(desk, all, 'back'), false);
+  assert.equal(profileSeesThread(desk, all, 'it'), false);
+  assert.equal(profileSeesThread(desk, all, undefined), false);
+
+  for (const builder of [it, {id: 'dev', mode: 'builder' as const}, null]) {
+    assert.equal(profileSeesThread(builder, all, undefined), true);
+    assert.equal(profileSeesThread(builder, all, 'it'), true);
+    assert.equal(profileSeesThread(builder, all, 'desk'), false);
+    assert.equal(profileSeesThread(builder, all, 'back'), false);
+  }
+});
+
+test('chats are per role: a new thread keeps the profile it was made under, and another role neither lists nor opens it', async () => {
+  const {host, ctx, project, thread} = await profileHost(
+    'role-chats',
+    dataDir =>
+      writeFileSync(
+        join(dataDir, 'managed-profiles.json'),
+        JSON.stringify(desks),
+      ),
+    {},
+  );
+
+  const listed = () => ctx.workspace().threads.map(t => t.id);
+  const found = async (query: string) =>
+    (await host.handlers.searchThreads(query)).map(t => t.id);
+
+  try {
+    // Made under the desk role.
+    assert.equal(ctx.store.thread(thread.id)?.profileId, 'desk');
+    // One from before threads kept their profile.
+    const old = ctx.store.createThread(project.id, 'Older');
+    ctx.store.updateThread(old.id, {profileId: undefined});
+
+    assert.deepEqual(listed(), [thread.id]);
+    host.handlers.openThread(thread.id);
+    assert.equal(ctx.store.activeThreadId, thread.id);
+    assert.throws(() => host.handlers.openThread(old.id), /Thread not found/);
+
+    // Another operator: the open chat closes, and it is neither listed, found nor opened.
+    host.handlers.updateSettings({activeProfileId: 'back'});
+    assert.equal(ctx.store.activeThreadId, null);
+    assert.deepEqual(listed(), []);
+    assert.deepEqual(await found('Ordinary'), []);
+    assert.throws(
+      () => host.handlers.openThread(thread.id),
+      /Thread not found/,
+    );
+
+    // A builder role sees the untagged thread and its own, never an operator's.
+    host.handlers.updateSettings({activeProfileId: 'it'});
+    const mine = ctx.store.createThread(project.id, 'Runbook');
+    assert.equal(ctx.store.thread(mine.id)?.profileId, 'it');
+    assert.deepEqual(listed().sort(), [old.id, mine.id].sort());
+    assert.throws(
+      () => host.handlers.openThread(thread.id),
+      /Thread not found/,
+    );
+
+    host.handlers.openThread(mine.id);
+    host.handlers.updateSettings({activeProfileId: 'desk'});
+    assert.equal(ctx.store.activeThreadId, null);
+    assert.deepEqual(listed(), [thread.id]);
+  } finally {
+    await host.dispose();
+  }
+});
+
+test('with profiles off every thread is listed, tagged or not', async () => {
+  const {host, ctx, thread} = await profileHost(
+    'role-chats-off',
+    undefined,
+    {},
+  );
+
+  try {
+    ctx.store.updateThread(thread.id, {profileId: 'desk'});
+    assert.equal(ctx.profileHidden({profileId: 'desk'}), false);
+    assert.deepEqual(
+      ctx.workspace().threads.map(t => t.id),
+      [thread.id],
+    );
+  } finally {
+    await host.dispose();
+  }
+});
+
+test("an operator thread's cards save no rules and saved allow rules do not apply to it", async () => {
+  const {host, ctx, thread} = await profileHost('operator-rules');
+
+  try {
+    host.handlers.updateSettings({
+      profiles: [
+        {id: 'desk', name: 'Desk', mode: 'operator'},
+        {id: 'it', name: 'IT operations'},
+      ],
+      activeProfileId: 'desk',
+    });
+
+    const operatorThread = (
+      ctx.threads as unknown as {
+        deps: {operatorThread(threadId: string): boolean};
+      }
+    ).deps.operatorThread;
+
+    assert.equal(operatorThread(thread.id), true);
+    host.handlers.updateSettings({activeProfileId: 'it'});
+    assert.equal(operatorThread(thread.id), false);
+  } finally {
+    await host.dispose();
+  }
+});
+
+test("a new chat under a profile starts on the profile's default model, and a pick on the blank page is used once", async t => {
+  const {host, ctx, project} = await profileHost('default-model');
+
+  try {
+    const first = ctx.settings.models[0]!.id;
+    const credentialId = ctx.settings.models[0]!.credentialId!;
+    const [second] = ctx.settings.addModels(
+      [
+        {
+          kind: 'custom',
+          name: 'Second',
+          modelId: 'second-model',
+          credentialId,
+          contextWindow: 8000,
+          reasoning: [],
+        },
+      ],
+      {},
+    );
+
+    assert.ok(second);
+    host.handlers.updateSettings({
+      profiles: [
+        {
+          id: 'desk',
+          name: 'Desk',
+          models: [{modelId: first}, {modelId: second}],
+          defaultModel: second,
+        },
+      ],
+      activeProfileId: 'desk',
+    });
+
+    // The app last started threads on the other model.
+    ctx.settings.update({defaultModelId: first});
+
+    const held = () => {
+      const model = ctx.heldModel(null, project.id);
+
+      return model && model !== 'app-default' ? model.modelId : model;
+    };
+
+    assert.equal(held(), second);
+
+    t.mock.method(ctx, 'runtime', () => ({}));
+    t.mock.method(ctx, 'startTurn', async () => {});
+    host.handlers.newThread(project.id);
+    await host.handlers.sendMessage({text: 'First chat', attachments: []});
+    const made = ctx.store.thread(ctx.store.activeThreadId);
+    assert.equal(made?.title, 'First chat');
+    assert.equal(made?.modelId, second);
+
+    // Picked on the blank page: the next chat starts on it, and the one after on the default again.
+    host.handlers.newThread(project.id);
+    ctx.settingsHost.handle({type: 'settings.selectModel', modelId: first});
+    assert.equal(held(), first);
+    await host.handlers.sendMessage({text: 'Second chat', attachments: []});
+    assert.equal(ctx.store.thread(ctx.store.activeThreadId)?.modelId, first);
+    host.handlers.newThread(project.id);
+    assert.equal(held(), second);
+
+    // An existing chat keeps its own model.
+    const stored = ctx.heldModel(made!.id, project.id);
+    assert.equal(stored && stored !== 'app-default' && stored.modelId, second);
+  } finally {
+    await host.dispose();
+  }
 });

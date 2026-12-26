@@ -150,7 +150,12 @@ import {
   useMcpIcons,
   useMcpInstallListener,
 } from '@/features/mcp';
-import {MemoryNav, type MemoryView, useMemory} from '@/features/memory';
+import {
+  MemoryNav,
+  type MemoryView,
+  shownMemoryView,
+  useMemory,
+} from '@/features/memory';
 import {
   EMPTY_DIRECTORY,
   type MentionDirectory,
@@ -188,6 +193,7 @@ import {ScratchpadNav, useScratchpad} from '@/features/scratchpad';
 import {
   SETTINGS_TABS,
   type SettingsTabId,
+  useOperatorMemory,
   useOperatorMode,
   useSettingsTabs,
 } from '@/features/settings';
@@ -341,6 +347,7 @@ import {
   visibleBotPanelTabs,
   visiblePanelTabs,
 } from './panel-state';
+import {ProfilesUnreadable} from './profiles-unreadable';
 import {useRecentStops} from './recent-stops';
 import {BotPanelTabs, PanelAside, RightPanel} from './right-panel';
 import {shareStructure} from './share-structure';
@@ -502,6 +509,8 @@ export function App() {
   const projectsOn = useFeatureFlag('projects');
   // An operator profile hides the coding parts of the app: terminal, files, changes, pickers and bot creation.
   const operator = useOperatorMode();
+  // The operator profile in use, when it gives the person a memory of their own.
+  const roleMemory = useOperatorMemory();
   // Voice control acts on files, terminals and workspaces, so an operator has none.
   const voiceControlOn = voiceFlagOn && !operator;
   // A tab whose feature flag is off (e.g. Cloud, opened from an old error) shows Feature flags, where it's turned on.
@@ -1016,6 +1025,7 @@ export function App() {
     projects: memoryProjects,
     projectId: session?.projectId ?? null,
     active: showingMemory,
+    role: roleMemory,
   });
 
   const contextThread =
@@ -1564,10 +1574,10 @@ export function App() {
   const railPage = rail?.page;
   useEffect(() => {
     if (!operator) return;
-    if (railPage && !railPageAllowed(railPage, true))
+    if (railPage && !railPageAllowed(railPage, true, Boolean(roleMemory)))
       dispatch({type: 'uncover', kind: 'rail'});
     if (editor) dispatch({type: 'uncover', kind: 'project'});
-  }, [operator, railPage, editor, dispatch]);
+  }, [operator, roleMemory, railPage, editor, dispatch]);
 
   // With no workspace open, or a workspace's Overview or Board, an operator is taken to a new chat in the one place
   // chats start. Tried once per such state, so a host that can't make the place isn't asked in a loop.
@@ -2721,6 +2731,8 @@ export function App() {
         onSkip={settings && workspace && !session ? skipLoad : undefined}
       />
     );
+  if (settings.profilesError)
+    return <ProfilesUnreadable {...settings.profilesError} />;
   if (onboarding)
     return (
       <Onboarding
@@ -3206,10 +3218,11 @@ export function App() {
     dispatch({type: 'cover', cover: {kind: 'rail', page: 'scratchpad'}});
   };
 
+  const shownMemory = shownMemoryView(memoryView, memory.places, memory.role);
   const memoryLabel =
-    memoryView === 'pending'
+    shownMemory === 'pending'
       ? 'Overview'
-      : (memory.places.find(p => `scope:${p.key}` === memoryView)?.name ??
+      : (memory.places.find(p => `scope:${p.key}` === shownMemory)?.name ??
         'You');
 
   const botsRailNeed = showBotsInRail
@@ -3304,7 +3317,7 @@ export function App() {
             content: (
               <MemoryNav
                 data={memory}
-                view={memoryView}
+                view={shownMemory}
                 onView={setMemoryView}
               />
             ),
@@ -6841,7 +6854,7 @@ export function App() {
                   modContext={modContext}
                   scratchpad={scratchpad}
                   memory={memory}
-                  memoryView={memoryView}
+                  memoryView={shownMemory}
                   onMemoryView={setMemoryView}
                   usage={usage}
                   bots={botsView}
@@ -7413,6 +7426,7 @@ export function App() {
                 <div className="flex min-h-0 flex-1 [background:var(--color-floor)]">
                   <AppRail
                     operator={operator}
+                    operatorMemory={Boolean(roleMemory)}
                     view={railView}
                     projects={listedWorkspace.projects}
                     threadsByProject={threadsByProject}

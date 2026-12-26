@@ -11,7 +11,11 @@ import {
   type ToolProvider,
 } from '@n8n-werk/core';
 import {mcpAppTool} from '@n8n-werk/mcp';
-import type {ApprovalPolicy, Profile} from '@n8n-werk/protocol';
+import {
+  type ApprovalPolicy,
+  type Profile,
+  profileMemoryScopes,
+} from '@n8n-werk/protocol';
 
 import type {AppContext} from '../app-context';
 import {boardToolProvider} from '../board/board-tool';
@@ -105,7 +109,7 @@ export function forcedPolicy(
 
 /**
  * What an operator chat gets: the given providers and none of the built-in file and command tools. Subagents, script
- * mode, pages, the browser, memory and the app's own tools are left out by not being passed in. Its context leaves
+ * mode, pages, the browser, the app's memory and the app's own tools are left out by not being passed in. Its context leaves
  * out the working folder and the machine.
  */
 export function operatorTools(...parts: ToolProvider[]): ToolProvider {
@@ -113,6 +117,43 @@ export function operatorTools(...parts: ToolProvider[]): ToolProvider {
     {tools: {}, omitBuiltins: true, omitWorkspace: true},
     ...parts,
   );
+}
+
+/**
+ * An operator chat's memory: the role's own notes and the shared memories it only reads, or undefined when the
+ * profile gives it none. Every change waits for the person's approval, whatever the app's setting says.
+ */
+export async function operatorMemoryTools(
+  ctx: Pick<AppContext, 'memory' | 'telemetry'>,
+  profile: Profile | null,
+  threadId: string,
+): Promise<ToolProvider | undefined> {
+  const scopes = profileMemoryScopes(profile);
+  if (!scopes) return undefined;
+
+  return memoryTools({
+    store: ctx.memory,
+    threadId,
+    roleOnly: true,
+    askFirst: () => true,
+    project: scopes.own,
+    alsoRead: scopes.shared,
+    onUsage: event => {
+      if (event.kind === 'search') {
+        ctx.telemetry.track('memory_searched', {
+          action: event.action,
+          scope_kind: event.scopeKind,
+          result_count: event.resultCount,
+        });
+      } else {
+        ctx.telemetry.track('memory_updated', {
+          action: event.action,
+          source: 'agent',
+          scope_kind: event.scopeKind,
+        });
+      }
+    },
+  });
 }
 
 /**
@@ -578,11 +619,14 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         s.onlySkills,
       );
 
+      const roleMemory = await operatorMemoryTools(ctx, profile, threadId);
+
       return operatorTools(
         mcp,
         modThreadProvider,
         skills,
         ...profileProvider,
+        ...(roleMemory ? [roleMemory] : []),
         store.thread(threadId)?.unattended ? UNATTENDED : askUserTools(),
       );
     }

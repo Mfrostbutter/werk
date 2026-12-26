@@ -269,7 +269,7 @@ export function MemoryPage({
     <ThreadsContext.Provider value={lookup}>
       <Page wide>
         <PageBody key={view}>
-          {view === 'pending' ? (
+          {view === 'pending' && !data.role ? (
             <PendingView data={data} settings={settings} onSave={onSave} />
           ) : (
             <PlaceView
@@ -488,6 +488,16 @@ const PLACE_COPY = {
     example:
       'For example: Approvals stay behind the review flag until the audit is done',
   },
+  role: {
+    description: 'What the agent remembers for you under this role.',
+    empty: 'Ask the agent to remember something, or add a note here.',
+    example: 'For example: I check new orders first thing every morning',
+  },
+  shared: {
+    description: 'Shared notes this role can read. They are kept elsewhere.',
+    empty: 'Nothing has been shared here yet.',
+    example: '',
+  },
   other: {
     description: 'What the agent remembers about this workspace.',
     empty:
@@ -496,9 +506,11 @@ const PLACE_COPY = {
   },
 };
 
-function placeCopy(scope: MemoryScope) {
+function placeCopy(scope: MemoryScope, readOnly = false) {
   if (scope.kind === 'user') return PLACE_COPY.user;
   if (scope.kind === 'group') return PLACE_COPY.group;
+  if (scope.kind === 'team')
+    return readOnly ? PLACE_COPY.shared : PLACE_COPY.role;
 
   return PLACE_COPY.other;
 }
@@ -583,7 +595,8 @@ function PlaceView({
 
   const isUser = place.scope.kind === 'user';
   const group = place.group;
-  const copy = placeCopy(place.scope);
+  const readOnly = Boolean(place.readOnly);
+  const copy = placeCopy(place.scope, readOnly);
 
   const addButton = (
     <Button
@@ -604,7 +617,7 @@ function PlaceView({
           title={isUser ? 'Your memory' : place.name}
           description={copy.description}
         >
-          {addButton}
+          {!readOnly && addButton}
         </SettingsHeader>
       )}
 
@@ -652,7 +665,7 @@ function PlaceView({
           />
         )}
         {embedded && actions?.('toolbar')}
-        {embedded && addButton}
+        {embedded && !readOnly && addButton}
       </div>
 
       <ErrorLine error={error} />
@@ -690,7 +703,7 @@ function PlaceView({
                 : copy.empty
             }
             action={
-              adding
+              adding || readOnly
                 ? null
                 : {label: 'Add memory', onClick: () => setAdding(true)}
             }
@@ -983,9 +996,11 @@ function EntryRow({
   // Your own memories came from a thread in some project: name that project, not "You".
   // A named project's entries all belong to that project, whichever thread they came from.
   const threadId = threadIdOf(entry.source);
-  const project = place.group
-    ? undefined
-    : (threadId && lookup?.projectOf(threadId)) || place.project;
+  // A role's notes name the role's place, never the workspace a chat ran in.
+  const project =
+    place.group || place.scope.kind === 'team'
+      ? undefined
+      : (threadId && lookup?.projectOf(threadId)) || place.project;
 
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(entry.text);
@@ -1072,7 +1087,7 @@ function EntryRow({
           </div>
         </div>
 
-        {editing ? (
+        {place.readOnly ? null : editing ? (
           <div className="flex shrink-0 items-center gap-1.5">
             <Button
               size="sm"

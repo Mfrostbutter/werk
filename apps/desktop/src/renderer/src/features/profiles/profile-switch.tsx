@@ -77,7 +77,8 @@ export function ProfileSwitch({
             )}
           </DropdownMenuItem>
         ))}
-        {!profilesManaged && (
+        {/* An operator has no Profiles tab to open. */}
+        {!profilesManaged && active?.mode !== 'operator' && (
           <>
             <DropdownMenuSeparator />
             <DropdownMenuItem onClick={onManage}>

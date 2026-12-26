@@ -89,6 +89,8 @@ export interface ThreadMeta {
    * was recorded, which whoever has them owns.
    */
   owner?: {hostId: string; since: number};
+  /** The profile that was active when it was made; absent when none was, and on threads from before this was kept. */
+  profileId?: string;
   /** The automation that started it, for runs of the automations Loop had before Bots. */
   automationId?: string;
   /** The thread whose agent started it, when one did. */

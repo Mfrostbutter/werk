@@ -685,7 +685,7 @@ export function preActionSubject(calls: readonly NoteCall[]): {
   };
 }
 
-/** Whose memory an entry is from, in a word: the user's own, the project's, or an outside system's by name. */
+/** Whose memory an entry is from, in a word: the user's own, the project's, a role's, or an outside system's by name. */
 export const recalledFrom = (e: Pick<MemoryEntry, 'scope'>) =>
   e.scope.kind === 'user'
     ? 'yours'
@@ -693,7 +693,9 @@ export const recalledFrom = (e: Pick<MemoryEntry, 'scope'>) =>
       ? e.scope.name
       : e.scope.kind === 'group'
         ? 'named-project'
-        : 'project';
+        : e.scope.kind === 'team'
+          ? 'role'
+          : 'project';
 
 /** Recalled entries as the note the model is given: each with its details, where it belongs and its id. */
 export function recallNote(entries: readonly MemoryEntry[]): string {

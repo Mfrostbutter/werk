@@ -4320,9 +4320,12 @@ export class ModManager {
             false,
           );
 
+          const multiline = raw.multiline === true;
+          const required = raw.required === true;
+
           const defaultValue =
             typeof raw.defaultValue === 'string'
-              ? raw.defaultValue.slice(0, 2000)
+              ? raw.defaultValue.slice(0, multiline ? 8000 : 2000)
               : undefined;
 
           const confirmLabel = cleanPlainText(
@@ -4342,6 +4345,8 @@ export class ModManager {
             ...(placeholder ? {placeholder} : {}),
             ...(defaultValue !== undefined ? {defaultValue} : {}),
             ...(confirmLabel ? {confirmLabel} : {}),
+            ...(multiline ? {multiline} : {}),
+            ...(required ? {required} : {}),
           }));
 
           if (res.cancelled || typeof res.value !== 'string') return null;

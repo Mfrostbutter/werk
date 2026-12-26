@@ -28,6 +28,7 @@ const tools = new Map();
 let pickAnswer = 'approve';
 let promptAnswer = '';
 let prompts = 0;
+let lastPrompt = null;
 const opened = [];
 let confirmAnswer = true;
 let confirms = 0;
@@ -51,7 +52,7 @@ const ctx = {
         callbackPrefixes: `http://127.0.0.1:${CB_PORT}/`,
         channels:
           'urgent,review,orders,orders-desk/approvals,orders-desk/orders,orders-desk/other',
-        audiences: 'Desk=orders',
+        audiences: 'Order desk=orders',
         popupChannels: 'urgent',
         urgentChannels: 'urgent',
         retentionDays: 30,
@@ -72,15 +73,15 @@ const ctx = {
     openRailPage: () => {},
     openExternal: async url => opened.push(url),
     pick: async () => pickAnswer,
-    prompt: async () => (prompts++, promptAnswer),
+    prompt: async input => (prompts++, (lastPrompt = input), promptAnswer),
     confirm: async () => (confirms++, confirmAnswer),
   },
   bots: {
     all: () => [
       {name: 'IT ops', threadId: 't1'},
-      {name: 'Desk', threadId: 't2'},
+      {name: 'Order desk', threadId: 't2'},
     ],
-    ofThread: id => ({t1: {name: 'IT ops'}, t2: {name: 'Desk'}})[id],
+    ofThread: id => ({t1: {name: 'IT ops'}, t2: {name: 'Order desk'}})[id],
     deliver: (threadId, m) => delivered.push({threadId, ...m}),
   },
   profile: {
@@ -140,6 +141,7 @@ await test('plain message is delivered, shown, and handed to the bot', async () 
     text: 'All 12 guests backed up.',
     source: 'n8n',
   });
+
   const json = await res.json();
   assert.equal(res.status, 202);
   assert.equal(json.status, 'delivered');
@@ -160,6 +162,7 @@ await test('callback outside the allowed list is refused', async () => {
     actions,
     callback_url: 'http://example.com/hook',
   });
+
   assert.equal(res.status, 400);
 });
 
@@ -172,6 +175,7 @@ await test('approval: review, answer, callback, read back', async () => {
     actions,
     callback_url: `http://127.0.0.1:${CB_PORT}/resume/1`,
   });
+
   const {id, status} = await res.json();
   assert.equal(status, 'pending');
   assert.equal(pills.get('waiting').label, '1 urgent');
@@ -184,6 +188,7 @@ await test('approval: review, answer, callback, read back', async () => {
     {id: received.at(-1).id, decision: received.at(-1).decision},
     {id, decision: 'approve'},
   );
+
   assert.equal(pills.get('waiting'), null);
 
   const read = await (
@@ -191,6 +196,7 @@ await test('approval: review, answer, callback, read back', async () => {
       headers: {authorization: `Bearer ${TOKEN}`},
     })
   ).json();
+
   assert.equal(read.status, 'answered');
   assert.equal((await answer(id, 'decline')).ok, false);
 });
@@ -222,11 +228,13 @@ await test('unanswered approval expires and the sender is told', async () => {
       callback_url: `http://127.0.0.1:${CB_PORT}/resume/2`,
     })
   ).json();
+
   await sleep(900);
   assert.equal(
     ctx.storage.get('messages').find(m => m.id === id).status,
     'expired',
   );
+
   assert.equal(received.length, before + 1);
   assert.equal(received.at(-1).decision, 'expired');
 });
@@ -240,6 +248,7 @@ await test('same dedupe key is not shown twice', async () => {
       dedupe_key: 'disk-node1',
     })
   ).json();
+
   const b = await (
     await post({
       channel: 'urgent',
@@ -247,6 +256,7 @@ await test('same dedupe key is not shown twice', async () => {
       dedupe_key: 'disk-node1',
     })
   ).json();
+
   assert.equal(a.id, b.id);
   assert.equal(b.duplicate, true);
   assert.equal(notices.length, count + 1);
@@ -257,6 +267,7 @@ await test('quiet channel waits in the inbox without a pop-up', async () => {
   const json = await (
     await post({text: 'Low priority review', actions})
   ).json();
+
   assert.equal(json.channel, 'review');
   assert.equal(notices.length, count);
   assert.equal(pills.get('waiting').label, '1 waiting');
@@ -292,10 +303,12 @@ await test('agent tools list and read, and cannot answer', async () => {
       actions,
     })
   ).json();
+
   assert.deepEqual(
     [...tools.keys()],
     ['list_inbox', 'read_message', 'archive_message'],
   );
+
   assert.equal(tools.get('archive_message').run({id}).changed, 0);
   const listed = tools.get('list_inbox').run({status: 'pending'});
   assert.equal(listed.waiting, 1);
@@ -310,6 +323,7 @@ await test('agent tools list and read, and cannot answer', async () => {
     ctx.storage.get('messages').find(m => m.id === id).status,
     'pending',
   );
+
   await answer(id, 'decline');
 });
 
@@ -318,19 +332,23 @@ await test('long text is split into labelled sections and lines', async () => {
     title: 'Report',
     text: '**Verdict:** suspicious\n**Evidence:**\n- `stat` showed **both** files\n- no package owns them\n\n## Next steps\nAsk the owner.',
   });
+
   const el = (await ctx.page.render()).spec.elements;
   const row = Object.values(el).find(
     e => e.type === 'Row' && e.props.title === 'Report',
   );
+
   const secs = row.children.map(k => el[k]);
   assert.deepEqual(
     secs.map(s => s.props.label),
     ['Verdict', 'Evidence', 'Next steps'],
   );
+
   assert.deepEqual(
     secs[1].children.map(k => el[k].props.text),
     ['\u2022 `stat` showed both files', '\u2022 no package owns them'],
   );
+
   assert.equal(el[secs[2].children[0]].props.text, 'Ask the owner.');
 });
 
@@ -344,6 +362,7 @@ await test('a bot sees only the channels of its audience', async () => {
       actions,
     })
   ).json();
+
   const sent = delivered.slice(before);
   assert.ok(sent.some(d => d.threadId === 't2'));
   const desk = {isBot: true, threadId: 't2'};
@@ -353,24 +372,29 @@ await test('a bot sees only the channels of its audience', async () => {
     hers.messages.length > 0 &&
       hers.messages.every(m => m.channel === 'orders'),
   );
+
   assert.equal(hers.waiting, 1);
   assert.equal(tools.get('list_inbox').run({}, other).messages.length, 0);
   const foreign = tools
     .get('list_inbox')
     .run({})
     .messages.find(m => m.channel !== 'orders');
+
   assert.equal(
     tools.get('read_message').run({id: foreign.id}, desk).error,
     'not found',
   );
+
   assert.equal(
     tools.get('archive_message').run({id: foreign.id}, desk).changed,
     0,
   );
+
   assert.equal(
     tools.get('read_message').run({id: order}, desk).title,
     'Order 1042',
   );
+
   assert.equal(rpc.has('list'), false);
   await answer(order, 'approve');
 });
@@ -384,6 +408,7 @@ await test('the active profile limits what the person sees and can answer', asyn
       actions,
     })
   ).json();
+
   const {id: alert} = await (
     await post({
       title: 'Break-in?',
@@ -392,6 +417,7 @@ await test('the active profile limits what the person sees and can answer', asyn
       actions,
     })
   ).json();
+
   const titles = async () =>
     Object.values((await ctx.page.render()).spec.elements)
       .filter(e => e.type === 'Row')
@@ -402,11 +428,13 @@ await test('the active profile limits what the person sees and can answer', asyn
     name: 'Department operator',
     labels: ['inbox:orders'],
   };
+
   profileChanged(activeProfile);
   assert.deepEqual(
     (await titles()).filter(t => t === 'Break-in?' || t === 'Order 2001'),
     ['Order 2001'],
   );
+
   assert.equal(pills.get('waiting').label, '1 waiting');
   // One channel in scope: the sidebar lists only it, selected, with its waiting count.
   const items = () => ctx.nav.sections.flatMap(sec => sec.items);
@@ -414,6 +442,7 @@ await test('the active profile limits what the person sees and can answer', asyn
     items().map(i => [i.label, i.badge, i.active]),
     [['orders', 1, true]],
   );
+
   assert.equal((await ctx.page.render()).title, '#orders');
   assert.equal(pills.get('listener'), null);
   assert.equal(
@@ -423,11 +452,13 @@ await test('the active profile limits what the person sees and can answer', asyn
       .messages.every(m => m.channel === 'orders'),
     true,
   );
+
   assert.equal((await rpc.get('review')({id: alert})).ok, false);
   const count = notices.length;
   const {id: hidden} = await (
     await post({title: 'Second alert', text: 'x', channel: 'urgent', actions})
   ).json();
+
   assert.equal(notices.length, count);
 
   activeProfile = {id: 'p2', name: 'No inbox', labels: []};
@@ -450,14 +481,17 @@ await test('the active profile limits what the person sees and can answer', asyn
       'other',
     ],
   );
+
   assert.equal(
     (await rpc.get('channel')({channel: 'orders'})).channel,
     'orders',
   );
+
   assert.ok(
     (await titles()).includes('Order 2001') &&
       !(await titles()).includes('Break-in?'),
   );
+
   assert.equal(items().find(i => i.label === 'orders').active, true);
   assert.equal((await rpc.get('channel')({channel: 'nope'})).channel, null);
   assert.ok((await titles()).includes('Break-in?'));
@@ -469,6 +503,7 @@ await test('archive is free, every delete asks, waiting requests are kept', asyn
   const {id: waiting} = await (
     await post({text: 'Still waiting', actions})
   ).json();
+
   const closed = all().find(m => m.status !== 'pending');
   const before = all().length;
 
@@ -479,6 +514,7 @@ await test('archive is free, every delete asks, waiting requests are kept', asyn
       .run({})
       .messages.some(m => m.id === closed.id),
   );
+
   assert.ok(
     tools
       .get('list_inbox')
@@ -495,11 +531,13 @@ await test('archive is free, every delete asks, waiting requests are kept', asyn
         e.on.press.params.method === 'unarchive',
     ),
   );
+
   assert.ok(
     shown.some(
       e => e.type === 'Button' && e.props.label === 'Delete this message',
     ),
   );
+
   assert.equal((await rpc.get('unarchive')({id: closed.id})).restored, 1);
   assert.ok(
     tools
@@ -507,6 +545,7 @@ await test('archive is free, every delete asks, waiting requests are kept', asyn
       .run({})
       .messages.some(m => m.id === closed.id),
   );
+
   assert.equal(tools.get('archive_message').run({id: closed.id}).changed, 1);
 
   confirms = 0;
@@ -525,12 +564,14 @@ await test('archive is free, every delete asks, waiting requests are kept', asyn
       .filter(m => m.id !== waiting)
       .every(m => m.archived),
   );
+
   await rpc.get('clear')();
   assert.equal(confirms, 3);
   assert.deepEqual(
     all().map(m => m.id),
     [waiting],
   );
+
   await answer(waiting, 'decline');
 });
 
@@ -548,6 +589,7 @@ await test('pending request survives a restart and can still expire', async () =
   const {id} = await (
     await post({text: 'Carry over', actions, expires_in_s: 1})
   ).json();
+
   await mod.onStop();
   await mod.onStart(ctx);
   await sleep(1300);
@@ -566,6 +608,7 @@ await test('a request that asks for a note records it, and cancelling the note l
       note: 'optional',
     })
   ).json();
+
   pickAnswer = 'approve';
   promptAnswer = null;
   assert.equal((await rpc.get('review')({id})).error, 'left open');
@@ -584,6 +627,7 @@ await test('a request that asks for a note records it, and cancelling the note l
       })
     ).json()
   ).id;
+
   promptAnswer = '';
   assert.equal((await rpc.get('review')({id: needed})).error, 'left open');
   promptAnswer = 'over budget';
@@ -594,8 +638,55 @@ await test('a request that asks for a note records it, and cancelling the note l
       await post({text: 'No note asked', channel: 'orders', actions})
     ).json()
   ).id;
+
   assert.equal((await rpc.get('review')({id: plain})).ok, true);
   assert.equal(prompts, before);
+});
+
+await test('a draft is edited before release, and only the first choice releases it', async () => {
+  const draft = 'Hello Sam,\n\nYour order ships Friday.';
+  const {id} = await (
+    await post({
+      text: 'Message to a customer',
+      channel: 'orders',
+      actions,
+      draft,
+    })
+  ).json();
+
+  assert.equal(ctx.storage.get('messages').find(x => x.id === id).draft, draft);
+  pickAnswer = 'approve';
+  promptAnswer = null;
+  assert.equal((await rpc.get('review')({id})).error, 'left open');
+  assert.equal(lastPrompt.defaultValue, draft);
+  assert.equal(lastPrompt.multiline, true);
+  promptAnswer = 'Hello Sam,\n\nYour order ships Monday.';
+  assert.equal((await rpc.get('review')({id})).ok, true);
+  const m = ctx.storage.get('messages').find(x => x.id === id);
+  assert.equal(m.final_text, 'Hello Sam,\n\nYour order ships Monday.');
+  const got = await (
+    await fetch(`${base}/v1/messages/${id}`, {
+      headers: {authorization: `Bearer ${TOKEN}`},
+    })
+  ).json();
+
+  assert.equal(got.final_text, m.final_text);
+  const other = (
+    await (
+      await post({text: 'Second message', channel: 'orders', actions, draft})
+    ).json()
+  ).id;
+
+  const before = prompts;
+  pickAnswer = actions[1].id;
+  assert.equal((await rpc.get('review')({id: other})).ok, true);
+  assert.equal(prompts, before);
+  assert.equal(
+    ctx.storage.get('messages').find(x => x.id === other).final_text,
+    undefined,
+  );
+
+  pickAnswer = 'approve';
 });
 
 await test('a pop-up shows a short plain summary, not markup', async () => {
@@ -604,11 +695,13 @@ await test('a pop-up shows a short plain summary, not markup', async () => {
     channel: 'urgent',
     text: '**Request:** Approve a purchase order.\n\n**Details:**\n- Supplier: Alpha\n- Amount: 12,000.00 USD\n- Limit: 10,000.00 USD\n- Date: today\n\n**Items:**\n- 500 x Box',
   });
+
   const detail = notices.at(-1).detail;
   assert.equal(
     detail,
     'Approve a purchase order. \u00b7 Supplier: Alpha \u00b7 Amount: 12,000.00 USD \u00b7 Limit: 10,000.00 USD',
   );
+
   await post({title: 'Long', channel: 'urgent', text: 'word '.repeat(200)});
   assert.ok(
     notices.at(-1).detail.length <= 200 &&
@@ -623,6 +716,7 @@ await test('a group holds sub-channels: one sidebar section, and a group name co
     name: 'Department operator',
     labels: ['inbox:orders-desk'],
   };
+
   profileChanged(activeProfile);
   const {id} = await (
     await post({
@@ -632,15 +726,18 @@ await test('a group holds sub-channels: one sidebar section, and a group name co
       actions,
     })
   ).json();
+
   await post({
     title: 'Submitted 3000',
     text: 'Done',
     channel: 'orders-desk/orders',
   });
+
   assert.equal(
     (await post({title: 'x', text: 'x', channel: 'orders-desk'})).status,
     400,
   );
+
   const groups = ctx.nav.sections.filter(sec => sec.id !== 'all');
   assert.deepEqual(
     groups.map(g => [g.label, g.items.map(i => [i.label, i.badge ?? 0])]),
@@ -655,15 +752,18 @@ await test('a group holds sub-channels: one sidebar section, and a group name co
       ],
     ],
   );
+
   const seen = tools.get('list_inbox').run({}, {isBot: false}).messages;
   assert.ok(
     seen.length >= 2 && seen.every(m => m.channel.startsWith('orders-desk/')),
   );
+
   assert.equal(
     tools.get('list_inbox').run({channel: 'orders-desk/orders'}, {isBot: false})
       .messages.length,
     1,
   );
+
   await rpc.get('channel')({channel: 'orders-desk/approvals'});
   assert.equal((await ctx.page.render()).title, '#approvals');
   await rpc.get('channel')({channel: null});
@@ -681,6 +781,7 @@ await test('a link opens from a button, and only for a message the person may se
       link: 'http://erp.example/app/purchase-order/9',
     })
   ).json();
+
   const {id: plain} = await (
     await post({
       title: 'No link',
@@ -689,6 +790,7 @@ await test('a link opens from a button, and only for a message the person may se
       link: 'javascript:alert(1)',
     })
   ).json();
+
   const els = Object.values((await ctx.page.render()).spec.elements);
   assert.equal(
     els.filter(
@@ -696,6 +798,7 @@ await test('a link opens from a button, and only for a message the person may se
     ).length >= 1,
     true,
   );
+
   assert.deepEqual(await rpc.get('openLink')({id}), {ok: true});
   assert.equal(opened.at(-1), 'http://erp.example/app/purchase-order/9');
   assert.equal((await rpc.get('openLink')({id: plain})).ok, false);

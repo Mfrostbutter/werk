@@ -21,9 +21,12 @@ import {
   McpCatalogEntry,
   mcpCatalogInfo,
   mcpSecretRefs,
+  MemoryScope,
+  memoryScopeKey,
   MIN_BOT_TEAM_MAX_DEPTH,
   PendingAction,
   Profile,
+  profileMemoryScopes,
   toolCallSubject,
 } from '../src/index.ts';
 
@@ -799,5 +802,108 @@ test('Profile takes a list of models, and a default only when it is one of them'
       Profile.safeParse({id: 'p3', name: 'Bad', ...bad}).success,
       false,
       JSON.stringify(bad),
+    );
+});
+
+test('Profile takes a memory for an operator role, and refuses unknown keys and bad shared names', () => {
+  const desk = {
+    id: 'desk',
+    name: 'Desk',
+    mode: 'operator' as const,
+    memory: {own: true, shared: ['house-rules']},
+  };
+
+  assert.deepEqual(Profile.parse(desk), desk);
+  assert.deepEqual(
+    Profile.parse({id: 'p2', name: 'Plain', memory: {own: false}}).memory,
+    {own: false},
+  );
+
+  assert.equal(Profile.parse({id: 'p2', name: 'Open'}).memory, undefined);
+  assert.equal(
+    ManagedProfiles.safeParse({profiles: [desk], assigned: 'desk'}).success,
+    true,
+  );
+
+  for (const memory of [
+    {},
+    {own: 'yes'},
+    {own: true, write: ['house-rules']},
+    {own: true, shared: 'house-rules'},
+    {own: true, shared: ['House Rules']},
+    {own: true, shared: ['']},
+    // The start of a role's own memory is not a shared name.
+    {own: true, shared: ['role-desk']},
+    {own: true, shared: Array.from({length: 10}, (_, i) => `team-${i}`)},
+    true,
+  ])
+    assert.equal(
+      Profile.safeParse({id: 'p3', name: 'Bad', memory}).success,
+      false,
+      JSON.stringify(memory),
+    );
+});
+
+test("an operator role's memory is a scope of its own, keyed on the profile, with the shared ones beside it", () => {
+  const scopes = profileMemoryScopes({
+    id: 'desk',
+    mode: 'operator',
+    memory: {own: true, shared: ['house-rules', 'house-rules', 'prices']},
+  });
+
+  assert.deepEqual(scopes, {
+    own: {kind: 'team', teamId: 'role-desk'},
+    shared: [
+      {kind: 'team', teamId: 'house-rules'},
+      {kind: 'team', teamId: 'prices'},
+    ],
+  });
+
+  for (const scope of [scopes!.own, ...scopes!.shared])
+    assert.equal(MemoryScope.safeParse(scope).success, true);
+
+  // Two roles never share a scope, and none is the install-wide one.
+  const other = profileMemoryScopes({
+    id: 'back-office',
+    mode: 'operator',
+    memory: {own: true},
+  });
+
+  assert.notEqual(memoryScopeKey(other!.own), memoryScopeKey(scopes!.own));
+  assert.notEqual(memoryScopeKey(scopes!.own), memoryScopeKey({kind: 'user'}));
+  assert.deepEqual(other!.shared, []);
+
+  // A form-made profile's id names a scope too.
+  assert.ok(
+    profileMemoryScopes({
+      id: '3f2b8c1e-5d4a-4e6f-9a7b-0c1d2e3f4a5b',
+      mode: 'operator',
+      memory: {own: true},
+    }),
+  );
+
+  const none = [
+    null,
+    undefined,
+    {id: 'desk', mode: 'operator' as const},
+    {id: 'desk', mode: 'operator' as const, memory: {own: false}},
+    {
+      id: 'desk',
+      mode: 'operator' as const,
+      memory: {own: false, shared: ['prices']},
+    },
+    // A builder keeps the app's memory, not a role's.
+    {id: 'desk', memory: {own: true}},
+    {id: 'desk', mode: 'builder' as const, memory: {own: true}},
+    // An id that cannot name a scope.
+    {id: 'Front Desk', mode: 'operator' as const, memory: {own: true}},
+    {id: 'x'.repeat(71), mode: 'operator' as const, memory: {own: true}},
+  ];
+
+  for (const profile of none)
+    assert.equal(
+      profileMemoryScopes(profile),
+      undefined,
+      JSON.stringify(profile),
     );
 });

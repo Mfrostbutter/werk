@@ -6,6 +6,8 @@ import type {PermissionRule} from '@n8n-werk/protocol';
 import {
   approvalReply,
   initialPicks,
+  plainArgumentLines,
+  plainToolName,
 } from '../src/renderer/src/features/transcript/approval-answers.ts';
 
 const exec = (command: string): PermissionRule => ({
@@ -65,4 +67,33 @@ test('Always allow with several rules saves the ones kept ticked, in their order
     approvalReply('always', {rules, picked: [true, false, true], note: 'x'}),
     {approved: true, remember: [rules[0], rules[2]]},
   );
+});
+
+test('an operator card names the tool in words and lists its arguments as short lines', () => {
+  assert.equal(plainToolName('save_file'), 'save file');
+  assert.equal(plainToolName('check-stock'), 'check stock');
+  assert.equal(plainToolName('lookup'), 'lookup');
+
+  assert.deepEqual(
+    plainArgumentLines({
+      file_name: 'Order 1042.txt',
+      copies: 2,
+      urgent: false,
+      tags: ['a', 'b'],
+      note: '',
+      folder: null,
+    }),
+    [
+      'file name: Order 1042.txt',
+      'copies: 2',
+      'urgent: false',
+      'tags: ["a","b"]',
+    ],
+  );
+
+  const [long] = plainArgumentLines({content: 'x'.repeat(500)});
+  assert.equal(long, `content: ${'x'.repeat(200)}…`);
+
+  for (const none of [undefined, null, 'text', 7, ['a'], {}])
+    assert.deepEqual(plainArgumentLines(none), []);
 });

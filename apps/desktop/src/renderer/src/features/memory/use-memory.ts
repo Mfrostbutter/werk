@@ -3,6 +3,7 @@ import {
   type MemoryProposal,
   type MemoryScope,
   memoryScopeKey,
+  type Profile,
 } from '@n8n-werk/protocol';
 import type {Project, WorkspaceGroup} from '@n8n-werk/protocol/host-api/types';
 import {useCallback, useEffect, useMemo, useState} from 'react';
@@ -10,20 +11,14 @@ import {useCallback, useEffect, useMemo, useState} from 'react';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
-/**
- * A place memory is kept: yours, one workspace's (a `Project`, by its id), one named project's inside a workspace
- * (a `WorkspaceGroup`), or an outside system's.
- */
-export interface MemoryPlace {
-  key: string;
-  scope: MemoryScope;
-  /** "You", the workspace's name, or "<project> · <workspace>" for a named project. */
-  name: string;
-  /** The workspace it's named after or sits in; absent for yours. */
-  project?: Project;
-  /** The named project it belongs to, for a `group` scope. */
-  group?: Pick<WorkspaceGroup, 'id' | 'name'>;
-}
+import {type MemoryPlace, rolePlaces} from './memory-places';
+
+export {
+  type MemoryPlace,
+  type MemoryView,
+  placeView,
+  shownMemoryView,
+} from './memory-places';
 
 /** The memory of one named project: read only by the threads that belong to it. */
 export function groupPlace(
@@ -44,11 +39,6 @@ export function groupPlace(
     group: {id: group.id, name: group.name},
   };
 }
-
-/** What the Memory page shows: what waits for approval, or one place's entries. */
-export type MemoryView = 'pending' | `scope:${string}`;
-
-export const placeView = (key: string): MemoryView => `scope:${key}`;
 
 /**
  * Yours, then each workspace's in sidebar order, each followed by its named projects', then each outside system's
@@ -93,15 +83,17 @@ export function useMemory(options: {
   projects: Project[];
   projectId: string | null;
   active: boolean;
+  /** The operator profile in use, when it has a memory: only its places are shown. */
+  role?: Profile;
 }) {
-  const {projects, projectId, active} = options;
+  const {projects, projectId, active, role} = options;
   const [counts, setCounts] = useState<Map<string, number>>(new Map());
   const [pending, setPending] = useState<MemoryProposal[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [systems, setSystems] = useState<string[]>([]);
   const places = useMemo(
-    () => placesOf(projects, systems),
-    [projects, systems],
+    () => (role ? rolePlaces(role) : placesOf(projects, systems)),
+    [projects, systems, role],
   );
 
   // Every workspace push brings new project objects, e.g. when a turn starts or ends; entries are fetched again only
@@ -113,20 +105,23 @@ export function useMemory(options: {
     [scopesKey],
   );
 
+  // A role is shown only what waits for its own places.
+  const pendingScopes = role ? scopes : undefined;
+
   const refreshPending = useCallback(async () => {
     try {
-      setPending(await host.memoryProposals());
+      setPending(await host.memoryProposals(pendingScopes));
     } catch {
       // Badge count is non-critical; the Memory page surfaces errors when opened.
     }
-  }, []);
+  }, [pendingScopes]);
 
   const refreshAll = useCallback(async () => {
     try {
       const [entries, proposals, storedScopes] = await Promise.all([
         findAll(scopes),
-        host.memoryProposals(),
-        host.memoryScopes(),
+        host.memoryProposals(pendingScopes),
+        pendingScopes ? [] : host.memoryScopes(),
       ]);
 
       const next = new Map<string, number>();
@@ -150,7 +145,7 @@ export function useMemory(options: {
     } catch (err) {
       setError(ipcErrorMessage(err));
     }
-  }, [scopes]);
+  }, [scopes, pendingScopes]);
 
   useEffect(() => {
     if (active) {
@@ -179,6 +174,7 @@ export function useMemory(options: {
     pending,
     error,
     threadProject,
+    role: Boolean(role),
   };
 }
 

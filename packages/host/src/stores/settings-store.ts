@@ -293,38 +293,74 @@ const DEFAULTS: StoredSettings = {
 const SETTINGS = 'settings.json';
 const AUTH = 'auth.json';
 
-/** The managed profiles a file's text holds, one per id; null, with a warning, when it can't be used. */
-export function parseManagedProfiles(
+/** What the managed profiles file holds: its profiles, why it can't be used, or null without a file. */
+export type ManagedProfilesRead =
+  | {profiles: ManagedProfiles}
+  | {error: string}
+  | null;
+
+/** Reads a managed profiles file's text, one profile per id; an error, with a warning, when it can't be used. */
+export function readManagedProfiles(
   text: string | undefined,
-): ManagedProfiles | null {
+): ManagedProfilesRead {
   if (text === undefined) return null;
   let json: unknown;
 
   try {
     json = JSON.parse(text);
   } catch (err) {
-    log.warn(`${MANAGED_PROFILES_FILE} is not valid JSON; ignoring it`, err);
+    log.warn(`${MANAGED_PROFILES_FILE} is not valid JSON`, err);
 
-    return null;
+    return {error: 'The file is not valid JSON.'};
   }
 
   const parsed = ManagedProfiles.safeParse(json);
 
   if (!parsed.success) {
-    log.warn(
-      `${MANAGED_PROFILES_FILE} is malformed; ignoring it: ${parsed.error.issues[0]?.message ?? 'invalid'}`,
-    );
+    const issue = parsed.error.issues[0];
+    const at = issue?.path.length ? `${issue.path.join('.')}: ` : '';
+    const error = `${at}${issue?.message ?? 'invalid'}`;
+    log.warn(`${MANAGED_PROFILES_FILE} is malformed: ${error}`);
 
-    return null;
+    return {error};
   }
 
   const seen = new Set<string>();
 
   return {
-    ...parsed.data,
-    profiles: parsed.data.profiles.filter(
-      p => !seen.has(p.id) && seen.add(p.id),
-    ),
+    profiles: {
+      ...parsed.data,
+      profiles: parsed.data.profiles.filter(
+        p => !seen.has(p.id) && seen.add(p.id),
+      ),
+    },
+  };
+}
+
+/** The profile everyone is held to while the managed file can't be used: an operator with no servers or skills. */
+export const UNREADABLE_PROFILE: Profile = {
+  id: 'profiles-unreadable',
+  name: 'Profiles unavailable',
+  mode: 'operator',
+  mcpServers: [],
+  skills: [],
+};
+
+/**
+ * What a read of the managed file assigns. A file that can't be used keeps what was read before it, or holds
+ * everyone to `UNREADABLE_PROFILE` when nothing was; `error` says why only then.
+ */
+export function nextManagedProfiles(
+  read: ManagedProfilesRead,
+  before: {managed: ManagedProfiles | null; error: string | null},
+): {managed: ManagedProfiles | null; error: string | null} {
+  if (!read) return {managed: null, error: null};
+  if ('profiles' in read) return {managed: read.profiles, error: null};
+  if (before.managed && before.error === null) return before;
+
+  return {
+    managed: {profiles: [UNREADABLE_PROFILE], assigned: UNREADABLE_PROFILE.id},
+    error: read.error,
   };
 }
 
@@ -349,6 +385,10 @@ export class SettingsStore {
   private authVersion = 0;
   /** The assigned profiles from the managed file; null without a usable one. */
   private managed: ManagedProfiles | null = null;
+  /** The model picked on a blank page under a profile, until a chat starts on it; not saved. */
+  newChatModel: {profileId: string; modelId: string} | null = null;
+  /** Why the managed file can't be used, while nothing read before stands in for it. */
+  private managedError: string | null = null;
   private managedVersion = 0;
 
   private pendingWrite: Promise<void> = Promise.resolve();
@@ -447,11 +487,18 @@ export class SettingsStore {
         ? undefined
         : await this.managedDocs.read(MANAGED_PROFILES_FILE);
 
-    const before = JSON.stringify(this.managed);
-    this.managedVersion = version;
-    this.managed = parseManagedProfiles(text);
+    const before = {managed: this.managed, error: this.managedError};
+    const next = nextManagedProfiles(
+      // A file that is there and gives no text can't be used either.
+      version === 0 ? null : readManagedProfiles(text ?? ''),
+      before,
+    );
 
-    return JSON.stringify(this.managed) !== before;
+    this.managedVersion = version;
+    this.managed = next.managed;
+    this.managedError = next.error;
+
+    return JSON.stringify(next) !== JSON.stringify(before);
   }
 
   async flush(): Promise<void> {
@@ -815,6 +862,16 @@ export class SettingsStore {
   /** Whether the profiles come from the managed file, so nothing in the app may change them. */
   get profilesManaged(): boolean {
     return this.managed !== null;
+  }
+
+  /** The managed file and why it can't be used, while everyone is held to the fallback profile; null otherwise. */
+  get profilesError(): {file: string; reason: string} | null {
+    return this.managedError === null
+      ? null
+      : {
+          file: join(this.dataDir, MANAGED_PROFILES_FILE),
+          reason: this.managedError,
+        };
   }
 
   /** Whether the user may switch profile: always when not managed, else only when the managed file says so. */
@@ -2482,6 +2539,7 @@ export class SettingsStore {
       activeProfileId: this.activeProfileId,
       profilesManaged: this.profilesManaged,
       profileSwitcher: this.profileSwitcher,
+      ...(this.profilesError && {profilesError: this.profilesError}),
       theme: this.theme,
       iconTheme: this.iconTheme,
       telemetryEnabled: this.telemetryEnabled,

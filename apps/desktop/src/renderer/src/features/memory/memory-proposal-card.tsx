@@ -26,7 +26,9 @@ const scopeLabel = (scope: MemoryScope) =>
       ? scope.remote
       : scope.kind === 'system'
         ? `${scope.name} (shared)`
-        : 'This workspace';
+        : scope.kind === 'team'
+          ? 'Your notes'
+          : 'This workspace';
 
 /**
  * Something the agent wants to remember, change or forget. The user can reword a new or changed entry, and move a
@@ -84,7 +86,11 @@ export function MemoryProposalCard({
 
   const editable = change.kind !== 'remove';
   // Only a new entry can move: user ↔ the project scope it was proposed for (or the project's, when it began as the user's).
-  const movable = change.kind === 'add' && proposal.scope.kind !== 'user';
+  // A role's note stays the role's.
+  const movable =
+    change.kind === 'add' &&
+    proposal.scope.kind !== 'user' &&
+    proposal.scope.kind !== 'team';
 
   const revised = (): MemoryProposal | undefined => {
     const scope: MemoryScope = toUser ? {kind: 'user'} : projectScope;

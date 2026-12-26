@@ -204,6 +204,12 @@ function selectModel(
   settings.update({defaultModelId: req.modelId});
 
   if (!thread) {
+    const profile = modelProfile({settings, store, bots, env}, null);
+    // Held for the next chat only, in place of the profile's default.
+    settings.newChatModel = profile?.models
+      ? {profileId: profile.id, modelId: req.modelId}
+      : null;
+
     if (req.effort !== undefined || req.fast !== undefined)
       settings.updateModel(req.modelId, {
         ...(req.effort !== undefined && {effort: req.effort}),

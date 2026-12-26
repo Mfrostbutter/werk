@@ -3244,11 +3244,7 @@ test('ctx.ui navigation, notifications, and interactive prompts (confirm, pick, 
       systemNotes.push(note);
     },
     promptRequest: req => {
-      prompts.push({
-        requestId: req.requestId,
-        kind: req.kind,
-        title: req.title,
-      });
+      prompts.push(req);
     },
     timeouts: {actionMs: 120},
   });
@@ -3324,8 +3320,10 @@ test('ctx.ui navigation, notifications, and interactive prompts (confirm, pick, 
           const note = await ctx.ui.prompt({
             title: 'Release note',
             defaultValue: 'hotfix',
+            required: true,
           });
-          return {ok, env, note};
+          const extra = await ctx.ui.prompt({title: 'Anything else?', required: 'yes'});
+          return {ok, env, note, extra};
         });
       },
     };
@@ -3415,16 +3413,29 @@ test('ctx.ui navigation, notifications, and interactive prompts (confirm, pick, 
   await new Promise(r => setTimeout(r, 15));
   assert.equal(prompts.length, 3);
   assert.equal(prompts[2]!.kind, 'prompt');
+  // A required prompt says so to the dialog, which keeps its button off while the text is empty.
+  assert.equal((prompts[2] as {required?: boolean}).required, true);
   h.manager.respondPrompt({
     requestId: prompts[2]!.requestId,
     cancelled: false,
     value: 'Shipped!',
   });
 
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(prompts.length, 4);
+  // Only `true` asks for it; a prompt without it carries no key.
+  assert.equal('required' in prompts[3]!, false);
+  h.manager.respondPrompt({
+    requestId: prompts[3]!.requestId,
+    cancelled: false,
+    value: '',
+  });
+
   assert.deepEqual(await askPromise, {
     ok: true,
     env: 'staging',
     note: 'Shipped!',
+    extra: '',
   });
 
   // `system: true` also asks for a system notification, falling back to the mod's name for the body

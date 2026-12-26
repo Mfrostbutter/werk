@@ -134,7 +134,7 @@ test('operator mode follows the active profile and the feature flag', () => {
   assert.equal(operatorMode(null), false);
 });
 
-test('an operator loses the agent, terminal, MCP, mods, models, skills and feature flag tabs of Settings, and nothing else', () => {
+test('an operator loses the agent, terminal, MCP, mods, models, skills, feature flag, profiles and advanced tabs of Settings, and nothing else', () => {
   const tabs = [
     'editor',
     'accessibility',
@@ -146,20 +146,23 @@ test('an operator loses the agent, terminal, MCP, mods, models, skills and featu
     'mods',
     'profiles',
     'flags',
+    'advanced',
   ].map(id => ({id}));
 
   assert.deepEqual(operatorTabs(tabs, false), tabs);
   assert.deepEqual(
     operatorTabs(tabs, true).map(t => t.id),
-    ['editor', 'accessibility', 'profiles'],
+    ['editor', 'accessibility'],
   );
 
   assert.deepEqual([...OPERATOR_HIDDEN_TABS].sort(), [
+    'advanced',
     'agent',
     'flags',
     'mcp',
     'models',
     'mods',
+    'profiles',
     'skills',
     'terminal',
   ]);
@@ -218,6 +221,26 @@ test("a profile's tool lists pass through the form untouched when other fields c
   // A profile without lists gets no key.
   assert.equal(
     'mcpTools' in profileOf('p2', draftOf({id: 'p2', name: 'Open'})),
+    false,
+  );
+});
+
+test("a role's memory passes through the form untouched when other fields change", () => {
+  const profile = {
+    id: 'desk',
+    name: 'Desk',
+    mode: 'operator' as const,
+    memory: {own: true, shared: ['house-rules']},
+  };
+
+  assert.deepEqual(profileOf('desk', draftOf(profile)), profile);
+  assert.deepEqual(
+    profileOf('desk', {...draftOf(profile), name: 'Front desk'}).memory,
+    profile.memory,
+  );
+
+  assert.equal(
+    'memory' in profileOf('p2', draftOf({id: 'p2', name: 'Open'})),
     false,
   );
 });

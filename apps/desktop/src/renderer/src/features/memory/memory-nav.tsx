@@ -55,18 +55,24 @@ export function MemoryNav({
 
   return (
     <>
-      <SidebarSection>Memory</SidebarSection>
-      <div className="flex flex-col gap-0.5">
-        {item(
-          'pending',
-          <LayoutDashboardIcon size={14} />,
-          'Overview',
-          data.pending.length,
-          true,
-        )}
-      </div>
+      {!data.role && (
+        <>
+          <SidebarSection>Memory</SidebarSection>
+          <div className="flex flex-col gap-0.5">
+            {item(
+              'pending',
+              <LayoutDashboardIcon size={14} />,
+              'Overview',
+              data.pending.length,
+              true,
+            )}
+          </div>
+        </>
+      )}
 
-      <SidebarSection className="mt-5">Remembered</SidebarSection>
+      <SidebarSection className={data.role ? undefined : 'mt-5'}>
+        Remembered
+      </SidebarSection>
       <div className="flex flex-col gap-0.5">
         {data.places.map(p => {
           const count = data.counts.get(p.key) ?? 0;

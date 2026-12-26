@@ -1,6 +1,6 @@
 {
   "id": "inbound-messages",
-  "name": "Inbound messages",
+  "name": "Inbox",
   "description": "Lets an outside system post a message or an approval request to you, and sends your answer back.",
   "icon": "inbox",
   "group": "Workspace",
@@ -62,7 +62,7 @@
       "key": "audiences",
       "type": "string",
       "label": "Bot audiences",
-      "description": "Which bot sees which channels, e.g. Desk=orders; IT ops=urgent,review. A listed bot receives its channels' messages and its tools see only those. A bot not listed sees nothing. Your own chats see everything.",
+      "description": "Which bot sees which channels, e.g. Order desk=orders; IT ops=urgent,review. A listed bot receives its channels' messages and its tools see only those. A bot not listed sees nothing. Your own chats see everything.",
       "default": ""
     },
     {
@@ -84,16 +84,16 @@
       "type": "number",
       "label": "Unanswered after (minutes)",
       "description": "An approval nobody answers is closed as expired after this long.",
-      "default": 30,
+      "default": 240,
       "min": 1,
-      "max": 1440
+      "max": 10080
     },
     {
       "key": "retentionDays",
       "type": "number",
       "label": "Keep messages for (days)",
       "description": "Closed messages older than this are deleted automatically. 0 keeps them until deleted by hand. Requests still waiting are never deleted.",
-      "default": 30,
+      "default": 240,
       "min": 0,
       "max": 3650
     }

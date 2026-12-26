@@ -54,6 +54,20 @@ function toSections(text) {
     : [{label: 'Message', lines: ['(no text)']}];
 }
 
+// A short plain line for a pop-up: the first section, then the start of the next, without markup.
+function toSummary(text, max = 200) {
+  const [first, second] = toSections(text);
+  const strip = l => l.replace(/^\u2022\s*/, '');
+  const parts = [
+    ...(first?.lines ?? []).map(strip),
+    ...(second?.lines ?? []).slice(0, 3).map(strip),
+  ];
+
+  const line = parts.join(' \u00b7 ');
+
+  return line.length > max ? `${line.slice(0, max - 1).trimEnd()}\u2026` : line;
+}
+
 export default {
   async onStart(ctx) {
     const messages = ctx.storage.get('messages') ?? [];
@@ -73,7 +87,78 @@ export default {
         .filter(Boolean);
 
     const channels = () => list('channels', 'urgent,review');
-    const pops = channel => list('popupChannels', 'urgent').includes(channel);
+    // "orders-desk/approvals" sits in the group "orders-desk"; a plain name has no group.
+    const groupOf = c => (c.includes('/') ? c.slice(0, c.indexOf('/')) : null);
+    const short = c => (c.includes('/') ? c.slice(c.indexOf('/') + 1) : c);
+    const groupLabel = g =>
+      (g.charAt(0).toUpperCase() + g.slice(1)).replace(/-/g, ' ');
+
+    // An entry covers its own channel and, when it names a group, every channel in that group.
+    const covers = (set, c) => set.has(c) || set.has(groupOf(c));
+    const pops = channel =>
+      covers(new Set(list('popupChannels', 'urgent')), channel);
+
+    // Channels drawn as alarms (red tag and count). Separate from pop-ups: an order can pop up without looking like an emergency.
+    const alarms = channel =>
+      covers(new Set(list('urgentChannels', 'urgent')), channel);
+
+    // Bot name -> channels it may see, from "Desk=orders; IT ops=urgent,review".
+    const audiences = () => {
+      const map = new Map();
+
+      for (const part of String(setting('audiences', '')).split(';')) {
+        const [name, chans] = part.split('=');
+        if (name?.trim() && chans)
+          map.set(
+            name.trim().toLowerCase(),
+            new Set(
+              chans
+                .split(',')
+                .map(c => c.trim().toLowerCase())
+                .filter(Boolean),
+            ),
+          );
+      }
+
+      return map;
+    };
+
+    // Channels the active profile shows the person, from its "inbox:<channel>" labels. No profile, or "inbox:*", means all.
+    const mine = () => {
+      const profile = ctx.profile?.active?.();
+      if (!profile) return null;
+      const set = new Set(
+        (profile.labels ?? [])
+          .map(l => String(l).toLowerCase())
+          .filter(l => l.startsWith('inbox:'))
+          .map(l => l.slice(6).trim()),
+      );
+
+      return set.has('*') ? null : set;
+    };
+
+    // The listener's address is shown only to a person who sees every channel.
+    let listenerPill = null;
+    const showListener = () =>
+      ctx.ui.setStatusPill('listener', mine() === null ? listenerPill : null);
+
+    const setListener = pill => {
+      listenerPill = pill;
+      showListener();
+    };
+
+    // Channels the caller may see: null means all, a set limits it. A bot goes by its audience, the person by the profile.
+    const scope = context => {
+      if (!context?.isBot) return mine();
+      const bot = ctx.bots.ofThread?.(context.threadId);
+
+      return (
+        audiences().get(String(bot?.name ?? '').toLowerCase()) ?? new Set()
+      );
+    };
+
+    const inScope = (m, allowed) =>
+      !allowed || covers(allowed, m.channel ?? 'review');
 
     // What a caller is allowed to see of a message.
     const view = m => ({
@@ -81,13 +166,86 @@ export default {
       channel: m.channel ?? 'review',
       status: m.status,
       decision: m.decision ?? null,
+      note: m.note || null,
       decided_at: m.decided_at ?? null,
       dedupe_key: m.dedupe_key || null,
     });
 
+    // The channel the inbox page shows; null shows every channel the person may see.
+    let selected = null;
+    const channelOf = m => m.channel ?? 'review';
+
+    // Channels listed in the sidebar: the configured ones plus any a message arrived on, within the person's scope.
+    const shownChannels = () => {
+      const allowed = mine();
+      const all = [...new Set([...channels(), ...messages.map(channelOf)])];
+
+      // A profile's own channels are always listed, even before anything arrives on them.
+      if (!allowed) return all;
+      const named = [...allowed].filter(a => !all.some(c => groupOf(c) === a));
+
+      return [...new Set([...all.filter(c => covers(allowed, c)), ...named])];
+    };
+
+    // One sidebar section per group, plain channels first under "Channels".
+    const grouped = shown => {
+      const plain = shown.filter(c => !groupOf(c));
+      const groups = [...new Set(shown.map(groupOf).filter(Boolean))];
+
+      return [
+        ...(plain.length
+          ? [{id: 'channels', label: 'Channels', items: plain}]
+          : []),
+        ...groups.map(g => ({
+          id: `g-${g}`,
+          label: groupLabel(g),
+          items: shown.filter(c => groupOf(c) === g),
+        })),
+      ];
+    };
+
+    const sidebar = () => {
+      const waiting = pending().filter(m => inScope(m, mine()));
+      const count = c => waiting.filter(m => channelOf(m) === c).length;
+      const shown = shownChannels();
+      const item = c => ({
+        id: `c-${c}`,
+        label: short(c),
+        icon: 'hash',
+        ...(count(c) && {badge: count(c), tone: alarms(c) ? 'bad' : 'warn'}),
+        active: selected === c,
+        rpcMethod: 'channel',
+        rpcPayload: {channel: c},
+      });
+
+      const everything = {
+        id: 'all',
+        label: 'All channels',
+        icon: 'inbox',
+        ...(waiting.length && {badge: waiting.length}),
+        active: selected === null,
+        rpcMethod: 'channel',
+        rpcPayload: {channel: null},
+      };
+
+      return {
+        title: 'Inbox',
+        sections: [
+          ...(shown.length > 1 ? [{id: 'all', items: [everything]}] : []),
+          ...grouped(shown).map(g => ({...g, items: g.items.map(item)})),
+        ],
+      };
+    };
+
     const refresh = () => {
-      const n = pending().length;
-      const loud = pending().filter(m => pops(m.channel)).length;
+      const visibleChannels = shownChannels();
+      if (visibleChannels.length === 1) selected = visibleChannels[0];
+      else if (selected !== null && !visibleChannels.includes(selected))
+        selected = null;
+      ctx.ui.setRailSidebar?.('inbox', sidebar());
+      const shown = pending().filter(m => inScope(m, mine()));
+      const n = shown.length;
+      const loud = shown.filter(m => alarms(m.channel)).length;
       ctx.ui.setStatusPill(
         'waiting',
         n
@@ -142,7 +300,7 @@ export default {
     };
 
     // Closes a pending request with the person's choice, or as expired.
-    const decide = (id, action) => {
+    const decide = (id, action, note = '') => {
       const m = find(id);
       if (!m || m.status !== 'pending')
         return {ok: false, error: 'not pending'};
@@ -151,6 +309,7 @@ export default {
 
       m.status = action === 'expired' ? 'expired' : 'answered';
       m.decision = action;
+      if (note) m.note = clean(note, 1000);
       m.decided_at = new Date().toISOString();
       clearTimeout(timers.get(id));
       timers.delete(id);
@@ -216,14 +375,14 @@ export default {
     // Shows a new message to the person and, if set, hands it to a bot.
     const announce = m => {
       const asks = m.actions.length > 0;
-      const loud = pops(m.channel);
+      // Quiet channels, and channels outside the active profile, skip the pop-up and wait in the inbox.
+      const loud = pops(m.channel) && inScope(m, mine());
 
-      // Quiet channels skip the pop-up and wait in the inbox.
       if (loud) {
         ctx.ui.notify({
           id: m.id,
-          title: `#${m.channel}: ${m.title}`,
-          detail: m.text.slice(0, 400),
+          title: `#${short(m.channel)}: ${m.title}`,
+          detail: toSummary(m.text),
           tone: asks ? 'warn' : 'info',
           durationMs: asks ? 10 * 60_000 : 15_000,
           system: true,
@@ -240,7 +399,7 @@ export default {
       if (asks && loud) {
         ctx.ui.setComposerBanner(m.id, {
           text: m.title,
-          detail: `#${m.channel}, from ${m.source}`,
+          detail: `#${short(m.channel)}, from ${m.source}`,
           icon: 'inbox',
           tone: 'warn',
           action: {
@@ -252,10 +411,19 @@ export default {
       }
 
       const name = String(setting('bot', '')).trim().toLowerCase();
-      const bot =
-        name && ctx.bots.all().find(b => b.name.toLowerCase() === name);
+      const aud = audiences();
+      const channel = m.channel ?? 'review';
+      // The catch-all bot, plus every bot whose audience holds this channel.
+      const targets = ctx.bots
+        .all()
+        .filter(
+          b =>
+            b.name.toLowerCase() === name ||
+            (aud.has(b.name.toLowerCase()) &&
+              covers(aud.get(b.name.toLowerCase()), channel)),
+        );
 
-      if (bot) {
+      for (const bot of targets) {
         const note = asks
           ? 'The person is being asked to choose; do not act on it yourself.'
           : '';
@@ -325,6 +493,11 @@ export default {
         dedupe_key: dedupe,
         actions,
         callback_url: url,
+        // 'optional' or 'required' offers a note box after the choice.
+        ...(actions.length &&
+          body.note && {
+            note_mode: body.note === 'required' ? 'required' : 'optional',
+          }),
         status: actions.length ? 'pending' : 'delivered',
         ...(actions.length && {
           expires_at: new Date(Date.now() + seconds * 1000).toISOString(),
@@ -428,7 +601,7 @@ export default {
 
     const listen = () => {
       if (!ctx.secrets.has('INBOUND_TOKEN')) {
-        ctx.ui.setStatusPill('listener', {
+        setListener({
           slot: 'sidebar-footer',
           label: 'Inbound: no token',
           detail: 'Set the token in Settings, Mods',
@@ -452,7 +625,7 @@ export default {
 
       server.on('error', err => {
         ctx.log.error(`listener: ${String(err?.message ?? err)}`);
-        ctx.ui.setStatusPill('listener', {
+        setListener({
           slot: 'sidebar-footer',
           label: 'Inbound: not listening',
           detail: String(err?.message ?? err).slice(0, 120),
@@ -463,7 +636,7 @@ export default {
 
       server.listen(port, host, () => {
         ctx.log.info(`listening on ${host}:${port}`);
-        ctx.ui.setStatusPill('listener', {
+        setListener({
           slot: 'sidebar-footer',
           label: `Inbound :${port}`,
           detail:
@@ -486,15 +659,43 @@ export default {
     // The only way to answer: a dialog the person clicks. No RPC takes an answer directly, since agents can call RPCs.
     ctx.rpc.handle('review', async payload => {
       const m = find(payload?.id);
-      if (!m || m.status !== 'pending')
+      if (!m || m.status !== 'pending' || !inScope(m, mine()))
         return {ok: false, error: 'not pending'};
       const choice = await ctx.ui.pick({
         title: m.title,
-        message: `#${m.channel ?? 'review'}, from ${m.source}.\n\n${m.text.slice(0, 1500)}`,
-        options: m.actions.map(a => ({value: a.id, label: a.label})),
+        message: `#${short(m.channel ?? 'review')}, from ${m.source}\n\n${toSections(
+          m.text,
+        )
+          .map(sec => [sec.label, ...sec.lines].filter(Boolean).join('\n'))
+          .join('\n\n')
+          .slice(0, 1900)}`,
+        // The first choice is the main one; `tone` draws them as buttons where the app supports it.
+        options: m.actions.map((a, i) => ({
+          value: a.id,
+          label: a.label,
+          tone: i === 0 ? 'primary' : 'plain',
+        })),
       });
 
-      return choice ? decide(m.id, choice) : {ok: false, error: 'left open'};
+      if (!choice) return {ok: false, error: 'left open'};
+      if (!m.note_mode) return decide(m.id, choice);
+
+      // Cancelling the note box leaves the request open.
+      const label = m.actions.find(a => a.id === choice)?.label ?? choice;
+      const note = await ctx.ui.prompt({
+        title: `${label}: ${m.title}`,
+        message:
+          m.note_mode === 'required'
+            ? 'A note is needed for the record.'
+            : 'Add a note for the record, or leave it empty.',
+        placeholder: 'For example: approved as a one-off exception',
+        confirmLabel: label,
+      });
+
+      if (note === null || (m.note_mode === 'required' && !String(note).trim()))
+        return {ok: false, error: 'left open'};
+
+      return decide(m.id, choice, String(note).trim());
     });
 
     // Archiving is free; every delete asks the person first.
@@ -504,7 +705,7 @@ export default {
       for (const m of messages) {
         if (
           m.status !== 'pending' &&
-          (!ids || ids.includes(m.id)) &&
+          (ids ? ids.includes(m.id) : inScope(m, mine())) &&
           Boolean(m.archived) !== archived
         ) {
           m.archived = archived;
@@ -558,16 +759,32 @@ export default {
     ctx.rpc.handle('clear', async () => ({
       ok: true,
       deleted: await confirmDelete(
-        messages.filter(m => m.archived && m.status !== 'pending'),
+        messages.filter(
+          m => m.archived && m.status !== 'pending' && inScope(m, mine()),
+        ),
       ),
     }));
 
     ctx.rpc.handle('open', async () => ctx.ui.openRailPage('inbox'));
-    ctx.rpc.handle('list', async () =>
-      messages
-        .slice(-50)
-        .map(m => ({...view(m), title: m.title, source: m.source})),
-    );
+    // Opens a message's link in the browser, only for a message the person may see.
+    ctx.rpc.handle('openLink', async payload => {
+      const m = find(payload?.id);
+      if (!m?.link || !inScope(m, mine()))
+        return {ok: false, error: 'not found'};
+      await ctx.ui.openExternal(m.link);
+
+      return {ok: true};
+    });
+
+    ctx.rpc.handle('channel', async payload => {
+      const c =
+        payload?.channel == null ? null : String(payload.channel).toLowerCase();
+
+      selected = c !== null && shownChannels().includes(c) ? c : null;
+      refresh();
+
+      return {ok: true, channel: selected};
+    });
 
     // Read-only tools for the chat agent. Answering stays with the person.
     const NOTE =
@@ -612,22 +829,30 @@ export default {
         },
       },
       readOnly: true,
-      run: input => {
+      run: (input, context) => {
+        const allowed = scope(context);
         const limit = Math.min(Math.max(Number(input.limit) || 20, 1), 50);
         const found = messages
+          .filter(m => inScope(m, allowed))
           .filter(m => input.include_archived === true || !m.archived)
           .filter(
             m =>
               (!input.status || m.status === input.status) &&
               (!input.channel ||
-                (m.channel ?? 'review') ===
-                  String(input.channel).toLowerCase()),
+                covers(
+                  new Set([String(input.channel).toLowerCase()]),
+                  m.channel ?? 'review',
+                )),
           )
           .slice(-limit)
           .reverse()
           .map(brief);
 
-        return {note: NOTE, waiting: pending().length, messages: found};
+        return {
+          note: NOTE,
+          waiting: pending().filter(m => inScope(m, allowed)).length,
+          messages: found,
+        };
       },
     });
 
@@ -643,9 +868,9 @@ export default {
         required: ['id'],
       },
       readOnly: true,
-      run: input => {
+      run: (input, context) => {
         const m = find(String(input.id ?? ''));
-        if (!m) return {error: 'not found'};
+        if (!m || !inScope(m, scope(context))) return {error: 'not found'};
 
         return {
           note: NOTE,
@@ -673,26 +898,37 @@ export default {
         },
         required: ['id'],
       },
-      run: input => ({
-        changed: archive([String(input.id ?? '')], input.restore !== true),
-      }),
+      run: (input, context) => {
+        const m = find(String(input.id ?? ''));
+        if (!m || !inScope(m, scope(context))) return {changed: 0};
+
+        return {changed: archive([m.id], input.restore !== true)};
+      },
     });
 
     ctx.ui.registerRailPage({
       id: 'inbox',
       title: 'Inbox',
       icon: 'inbox',
+      leftSidebar: {mode: 'nav', nav: sidebar()},
       render: async () => {
-        const open = pending().sort(
-          (a, b) => Number(pops(b.channel)) - Number(pops(a.channel)),
-        );
+        const allowed = mine();
+        const visible = messages
+          .filter(m => inScope(m, allowed))
+          .filter(m => selected === null || channelOf(m) === selected);
 
-        const recent = messages
+        const open = visible
+          .filter(m => m.status === 'pending')
+          .sort(
+            (a, b) => Number(alarms(b.channel)) - Number(alarms(a.channel)),
+          );
+
+        const recent = visible
           .filter(m => m.status !== 'pending' && !m.archived)
           .slice(-30)
           .reverse();
 
-        const archived = messages
+        const archived = visible
           .filter(m => m.status !== 'pending' && m.archived)
           .slice(-30)
           .reverse();
@@ -714,9 +950,7 @@ export default {
           const chosen =
             m.actions?.find(a => a.id === m.decision)?.label ?? m.decision;
 
-          const sections = toSections(
-            `${m.text}${m.link ? `\n\n${m.link}` : ''}`,
-          ).map((sec, i) => {
+          const sections = toSections(m.text).map((sec, i) => {
             const lines = sec.lines.map((text, j) => {
               elements[`${key}s${i}t${j}`] = {type: 'Text', props: {text}};
 
@@ -731,6 +965,44 @@ export default {
 
             return `${key}s${i}`;
           });
+
+          // A link opens in the browser from a button; the address stays visible beside it.
+          if (m.link) {
+            elements[`${key}lb`] = {
+              type: 'Button',
+              props: {label: 'Open the record'},
+              on: {
+                press: {
+                  action: 'rpc',
+                  params: {method: 'openLink', payload: {id: m.id}},
+                },
+              },
+            };
+
+            elements[`${key}lt`] = {
+              type: 'Text',
+              props: {text: m.link, tone: 'muted'},
+            };
+
+            elements[`${key}l`] = {
+              type: 'Section',
+              props: {label: 'Link'},
+              children: [`${key}lb`, `${key}lt`],
+            };
+
+            sections.push(`${key}l`);
+          }
+
+          if (m.note) {
+            elements[`${key}nt`] = {type: 'Text', props: {text: m.note}};
+            elements[`${key}n`] = {
+              type: 'Section',
+              props: {label: 'Your note'},
+              children: [`${key}nt`],
+            };
+
+            sections.push(`${key}n`);
+          }
 
           // An archived row restores from its button; deleting sits inside the opened row.
           if (!waiting && m.archived) {
@@ -758,13 +1030,24 @@ export default {
             type: 'Row',
             props: {
               title: m.title,
-              tag: {label: `#${channel}`, ...(pops(channel) && {tone: 'bad'})},
+              tag: {
+                label: `#${short(channel)}`,
+                ...(alarms(channel) && {tone: 'bad'}),
+              },
               sub: `from ${m.source}, ${m.received_at.slice(0, 16).replace('T', ' ')} UTC`,
               mark: {
                 icon: waiting ? 'clock' : 'check',
                 ...(waiting && {tone: 'warn'}),
               },
-              ...(chosen && {value: chosen}),
+              ...(m.status === 'expired'
+                ? {value: 'Expired', valueSub: 'no answer', valueTone: 'warn'}
+                : chosen && {
+                    value: chosen,
+                    valueSub: 'your answer',
+                    ...(m.decision === m.actions?.[0]?.id && {
+                      valueTone: 'good',
+                    }),
+                  }),
               quiet: !waiting,
               open: waiting && open.length === 1,
               button: waiting ? 'Review' : m.archived ? 'Restore' : 'Archive',
@@ -787,6 +1070,20 @@ export default {
 
           elements.rows.children.push(key);
         };
+
+        if (!visible.length) {
+          elements.empty = {
+            type: 'Text',
+            props: {
+              text: selected
+                ? `Nothing has arrived in #${short(selected)} yet. Requests that need your decision will show up here.`
+                : 'Nothing has arrived yet. Requests that need your decision will show up here.',
+              tone: 'muted',
+            },
+          };
+
+          elements.root.children.unshift('empty');
+        }
 
         group('gw', 'Waiting for you', open.length);
         open.forEach((m, i) => row(m, `p${i}`));
@@ -815,7 +1112,11 @@ export default {
         if (archived.length)
           button('clear', 'Delete all archived messages', 'clear');
 
-        return {title: 'Inbox', icon: 'inbox', spec: {root: 'root', elements}};
+        return {
+          title: selected ? `#${short(selected)}` : 'Inbox',
+          icon: 'inbox',
+          spec: {root: 'root', elements},
+        };
       },
     });
 
@@ -826,6 +1127,12 @@ export default {
       }
     });
 
+    // A profile switch changes what the person may see.
+    const offProfile = ctx.profile?.onChange?.(() => {
+      refresh();
+      showListener();
+    });
+
     for (const m of pending()) arm(m);
     prune();
     const sweep = setInterval(prune, 3_600_000);
@@ -834,6 +1141,7 @@ export default {
 
     stop = async () => {
       off();
+      offProfile?.();
       offList();
       offRead();
       offArchive();

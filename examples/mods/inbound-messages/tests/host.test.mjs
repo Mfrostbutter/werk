@@ -26,8 +26,14 @@ const delivered = [];
 const pills = new Map();
 const tools = new Map();
 let pickAnswer = 'approve';
+let promptAnswer = '';
+let prompts = 0;
+const opened = [];
 let confirmAnswer = true;
 let confirms = 0;
+let activeProfile = null;
+
+let profileChanged = () => {};
 
 const ctx = {
   modId: 'inbound-messages',
@@ -43,8 +49,11 @@ const ctx = {
         bind: '127.0.0.1',
         bot: 'IT ops',
         callbackPrefixes: `http://127.0.0.1:${CB_PORT}/`,
-        channels: 'urgent,review',
+        channels:
+          'urgent,review,orders,orders-desk/approvals,orders-desk/orders,orders-desk/other',
+        audiences: 'Desk=orders',
         popupChannels: 'urgent',
+        urgentChannels: 'urgent',
         retentionDays: 30,
         expiryMinutes: 30,
       })[k],
@@ -57,15 +66,26 @@ const ctx = {
   ui: {
     notify: n => notices.push(n),
     setStatusPill: (id, p) => pills.set(id, p),
+    setRailSidebar: (id, nav) => (ctx.nav = nav),
     setComposerBanner: () => {},
     registerRailPage: p => (ctx.page = p),
     openRailPage: () => {},
+    openExternal: async url => opened.push(url),
     pick: async () => pickAnswer,
+    prompt: async () => (prompts++, promptAnswer),
     confirm: async () => (confirms++, confirmAnswer),
   },
   bots: {
-    all: () => [{name: 'IT ops', threadId: 't1'}],
+    all: () => [
+      {name: 'IT ops', threadId: 't1'},
+      {name: 'Desk', threadId: 't2'},
+    ],
+    ofThread: id => ({t1: {name: 'IT ops'}, t2: {name: 'Desk'}})[id],
     deliver: (threadId, m) => delivered.push({threadId, ...m}),
+  },
+  profile: {
+    active: () => activeProfile,
+    onChange: fn => ((profileChanged = fn), () => {}),
   },
   emit: () => {},
   log: {info: () => {}, warn: () => {}, error: console.error},
@@ -331,6 +351,152 @@ await test('long text is split into labelled sections and lines', async () => {
   assert.equal(el[secs[2].children[0]].props.text, 'Ask the owner.');
 });
 
+await test('a bot sees only the channels of its audience', async () => {
+  const before = delivered.length;
+  const {id: order} = await (
+    await post({
+      title: 'Order 1042',
+      text: 'Approve order 1042?',
+      channel: 'orders',
+      actions,
+    })
+  ).json();
+
+  const sent = delivered.slice(before);
+  assert.ok(sent.some(d => d.threadId === 't2'));
+  const desk = {isBot: true, threadId: 't2'};
+  const other = {isBot: true, threadId: 't9'};
+  const hers = tools.get('list_inbox').run({}, desk);
+  assert.ok(
+    hers.messages.length > 0 &&
+      hers.messages.every(m => m.channel === 'orders'),
+  );
+
+  assert.equal(hers.waiting, 1);
+  assert.equal(tools.get('list_inbox').run({}, other).messages.length, 0);
+  const foreign = tools
+    .get('list_inbox')
+    .run({})
+    .messages.find(m => m.channel !== 'orders');
+
+  assert.equal(
+    tools.get('read_message').run({id: foreign.id}, desk).error,
+    'not found',
+  );
+
+  assert.equal(
+    tools.get('archive_message').run({id: foreign.id}, desk).changed,
+    0,
+  );
+
+  assert.equal(
+    tools.get('read_message').run({id: order}, desk).title,
+    'Order 1042',
+  );
+
+  assert.equal(rpc.has('list'), false);
+  await answer(order, 'approve');
+});
+
+await test('the active profile limits what the person sees and can answer', async () => {
+  const {id: order} = await (
+    await post({
+      title: 'Order 2001',
+      text: 'Approve?',
+      channel: 'orders',
+      actions,
+    })
+  ).json();
+
+  const {id: alert} = await (
+    await post({
+      title: 'Break-in?',
+      text: 'Look now',
+      channel: 'urgent',
+      actions,
+    })
+  ).json();
+
+  const titles = async () =>
+    Object.values((await ctx.page.render()).spec.elements)
+      .filter(e => e.type === 'Row')
+      .map(e => e.props.title);
+
+  activeProfile = {
+    id: 'p1',
+    name: 'Department operator',
+    labels: ['inbox:orders'],
+  };
+
+  profileChanged(activeProfile);
+  assert.deepEqual(
+    (await titles()).filter(t => t === 'Break-in?' || t === 'Order 2001'),
+    ['Order 2001'],
+  );
+
+  assert.equal(pills.get('waiting').label, '1 waiting');
+  // One channel in scope: the sidebar lists only it, selected, with its waiting count.
+  const items = () => ctx.nav.sections.flatMap(sec => sec.items);
+  assert.deepEqual(
+    items().map(i => [i.label, i.badge, i.active]),
+    [['orders', 1, true]],
+  );
+
+  assert.equal((await ctx.page.render()).title, '#orders');
+  assert.equal(pills.get('listener'), null);
+  assert.equal(
+    tools
+      .get('list_inbox')
+      .run({}, {isBot: false})
+      .messages.every(m => m.channel === 'orders'),
+    true,
+  );
+
+  assert.equal((await rpc.get('review')({id: alert})).ok, false);
+  const count = notices.length;
+  const {id: hidden} = await (
+    await post({title: 'Second alert', text: 'x', channel: 'urgent', actions})
+  ).json();
+
+  assert.equal(notices.length, count);
+
+  activeProfile = {id: 'p2', name: 'No inbox', labels: []};
+  profileChanged(activeProfile);
+  assert.equal((await titles()).length, 0);
+
+  activeProfile = null;
+  profileChanged(null);
+  assert.ok((await titles()).includes('Break-in?'));
+  // Every channel in scope: picking one narrows the page, and one out of the list falls back to all.
+  assert.deepEqual(
+    items().map(i => i.label),
+    [
+      'All channels',
+      'urgent',
+      'review',
+      'orders',
+      'approvals',
+      'orders',
+      'other',
+    ],
+  );
+
+  assert.equal(
+    (await rpc.get('channel')({channel: 'orders'})).channel,
+    'orders',
+  );
+
+  assert.ok(
+    (await titles()).includes('Order 2001') &&
+      !(await titles()).includes('Break-in?'),
+  );
+
+  assert.equal(items().find(i => i.label === 'orders').active, true);
+  assert.equal((await rpc.get('channel')({channel: 'nope'})).channel, null);
+  assert.ok((await titles()).includes('Break-in?'));
+  for (const id of [order, alert, hidden]) await answer(id, 'decline');
+});
+
 await test('archive is free, every delete asks, waiting requests are kept', async () => {
   const all = () => ctx.storage.get('messages');
   const {id: waiting} = await (
@@ -430,6 +596,171 @@ await test('pending request survives a restart and can still expire', async () =
     ctx.storage.get('messages').find(m => m.id === id).status,
     'expired',
   );
+});
+
+await test('a request that asks for a note records it, and cancelling the note leaves it open', async () => {
+  const {id} = await (
+    await post({
+      text: 'Order over the limit',
+      channel: 'orders',
+      actions,
+      note: 'optional',
+    })
+  ).json();
+
+  pickAnswer = 'approve';
+  promptAnswer = null;
+  assert.equal((await rpc.get('review')({id})).error, 'left open');
+  promptAnswer = '  one-off exception  ';
+  assert.equal((await rpc.get('review')({id})).ok, true);
+  const m = ctx.storage.get('messages').find(x => x.id === id);
+  assert.equal(m.decision, 'approve');
+  assert.equal(m.note, 'one-off exception');
+  const needed = (
+    await (
+      await post({
+        text: 'Needs a reason',
+        channel: 'orders',
+        actions,
+        note: 'required',
+      })
+    ).json()
+  ).id;
+
+  promptAnswer = '';
+  assert.equal((await rpc.get('review')({id: needed})).error, 'left open');
+  promptAnswer = 'over budget';
+  assert.equal((await rpc.get('review')({id: needed})).ok, true);
+  const before = prompts;
+  const plain = (
+    await (
+      await post({text: 'No note asked', channel: 'orders', actions})
+    ).json()
+  ).id;
+
+  assert.equal((await rpc.get('review')({id: plain})).ok, true);
+  assert.equal(prompts, before);
+});
+
+await test('a pop-up shows a short plain summary, not markup', async () => {
+  await post({
+    title: 'Order needs approval',
+    channel: 'urgent',
+    text: '**Request:** Approve a purchase order.\n\n**Details:**\n- Supplier: Alpha\n- Amount: 12,000.00 USD\n- Limit: 10,000.00 USD\n- Date: today\n\n**Items:**\n- 500 x Box',
+  });
+
+  const detail = notices.at(-1).detail;
+  assert.equal(
+    detail,
+    'Approve a purchase order. \u00b7 Supplier: Alpha \u00b7 Amount: 12,000.00 USD \u00b7 Limit: 10,000.00 USD',
+  );
+
+  await post({title: 'Long', channel: 'urgent', text: 'word '.repeat(200)});
+  assert.ok(
+    notices.at(-1).detail.length <= 200 &&
+      notices.at(-1).detail.endsWith('\u2026'),
+  );
+});
+
+await test('a group holds sub-channels: one sidebar section, and a group name covers them all', async () => {
+  const before = activeProfile;
+  activeProfile = {
+    id: 'p2',
+    name: 'Department operator',
+    labels: ['inbox:orders-desk'],
+  };
+
+  profileChanged(activeProfile);
+  const {id} = await (
+    await post({
+      title: 'Order 3001',
+      text: 'Approve?',
+      channel: 'orders-desk/approvals',
+      actions,
+    })
+  ).json();
+
+  await post({
+    title: 'Submitted 3000',
+    text: 'Done',
+    channel: 'orders-desk/orders',
+  });
+
+  assert.equal(
+    (await post({title: 'x', text: 'x', channel: 'orders-desk'})).status,
+    400,
+  );
+
+  const groups = ctx.nav.sections.filter(sec => sec.id !== 'all');
+  assert.deepEqual(
+    groups.map(g => [g.label, g.items.map(i => [i.label, i.badge ?? 0])]),
+    [
+      [
+        'Orders desk',
+        [
+          ['approvals', 1],
+          ['orders', 0],
+          ['other', 0],
+        ],
+      ],
+    ],
+  );
+
+  const seen = tools.get('list_inbox').run({}, {isBot: false}).messages;
+  assert.ok(
+    seen.length >= 2 && seen.every(m => m.channel.startsWith('orders-desk/')),
+  );
+
+  assert.equal(
+    tools.get('list_inbox').run({channel: 'orders-desk/orders'}, {isBot: false})
+      .messages.length,
+    1,
+  );
+
+  await rpc.get('channel')({channel: 'orders-desk/approvals'});
+  assert.equal((await ctx.page.render()).title, '#approvals');
+  await rpc.get('channel')({channel: null});
+  await answer(id, 'approve');
+  activeProfile = before;
+  profileChanged(activeProfile);
+});
+
+await test('a link opens from a button, and only for a message the person may see', async () => {
+  const {id} = await (
+    await post({
+      title: 'Submitted 9',
+      text: 'Done',
+      channel: 'orders',
+      link: 'http://erp.example/app/purchase-order/9',
+    })
+  ).json();
+
+  const {id: plain} = await (
+    await post({
+      title: 'No link',
+      text: 'Done',
+      channel: 'orders',
+      link: 'javascript:alert(1)',
+    })
+  ).json();
+
+  const els = Object.values((await ctx.page.render()).spec.elements);
+  assert.equal(
+    els.filter(
+      e => e.type === 'Button' && e.on?.press?.params?.method === 'openLink',
+    ).length >= 1,
+    true,
+  );
+
+  assert.deepEqual(await rpc.get('openLink')({id}), {ok: true});
+  assert.equal(opened.at(-1), 'http://erp.example/app/purchase-order/9');
+  assert.equal((await rpc.get('openLink')({id: plain})).ok, false);
+  const before = activeProfile;
+  activeProfile = {id: 'p3', name: 'IT', labels: ['inbox:urgent']};
+  profileChanged(activeProfile);
+  assert.equal((await rpc.get('openLink')({id})).ok, false);
+  activeProfile = before;
+  profileChanged(activeProfile);
 });
 
 await mod.onStop();

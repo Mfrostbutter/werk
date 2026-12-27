@@ -267,6 +267,15 @@ export default {
       ctx.ui.setRailSidebar?.('inbox', sidebar());
       const shown = pending().filter(m => inScope(m, mine()));
       const n = shown.length;
+      const fresh = messages.filter(
+        m =>
+          m.unread &&
+          !m.archived &&
+          m.status !== 'pending' &&
+          inScope(m, mine()),
+      ).length;
+
+      ctx.ui.setRailBadge?.('inbox', n + fresh || null);
       const loud = shown.filter(m => alarms(m.channel)).length;
       ctx.ui.setStatusPill(
         'waiting',
@@ -531,6 +540,7 @@ export default {
       };
 
       prune();
+      m.unread = true;
       messages.push(m);
       save();
       if (m.status === 'pending') arm(m);
@@ -972,6 +982,20 @@ export default {
       leftSidebar: {mode: 'nav', nav: sidebar()},
       render: async () => {
         const allowed = mine();
+        // Showing the page marks what it lists as read.
+        const seen = messages.filter(
+          m =>
+            m.unread &&
+            inScope(m, allowed) &&
+            (selected === null || channelOf(m) === selected),
+        );
+
+        if (seen.length) {
+          for (const m of seen) delete m.unread;
+          save();
+          queueMicrotask(refresh);
+        }
+
         const visible = messages
           .filter(m => inScope(m, allowed))
           .filter(m => selected === null || channelOf(m) === selected);

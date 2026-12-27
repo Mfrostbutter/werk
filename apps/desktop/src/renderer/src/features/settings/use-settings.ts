@@ -7,7 +7,11 @@ import {useEffect, useState} from 'react';
 
 import {host} from '@/lib/host';
 
-import {operatorMemoryProfile, operatorMode} from './operator-mode';
+import {
+  operatorMemoryProfile,
+  operatorMode,
+  profileLinks,
+} from './operator-mode';
 
 // Kept across mounts so pages using these hooks render their rows on the first frame instead of jumping once IPC returns.
 let cachedSettings: AppSettings | null = null;
@@ -33,6 +37,11 @@ export function useSettings(): AppSettings | null {
 /** Whether the active profile is an operator's, so the coding parts of the app are hidden. */
 export function useOperatorMode(): boolean {
   return operatorMode(useSettings());
+}
+
+/** The active profile's rail shortcuts. */
+export function useProfileLinks(): NonNullable<Profile['links']> {
+  return profileLinks(useSettings());
 }
 
 /** The operator profile in use when it has a memory of its own; undefined for any other. */

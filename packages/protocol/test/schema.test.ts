@@ -1047,3 +1047,33 @@ test("an operator role's memory is a scope of its own, keyed on the profile, wit
       JSON.stringify(profile),
     );
 });
+
+test('Profile links take web addresses and absolute folders, with unique ids', () => {
+  const links = [
+    {id: 'files', label: 'Files', icon: 'folder', target: '\\\\server\\share'},
+    {id: 'crm', label: 'CRM', target: 'https://crm.example.test'},
+    {id: 'docs', label: 'Docs', target: 'C:\\Docs'},
+  ];
+
+  assert.deepEqual(Profile.parse({id: 'p1', name: 'Desk', links}).links, links);
+  for (const target of [
+    'crm.example.test',
+    'javascript:alert(1)',
+    'file:///c:/x',
+    'relative\\path',
+  ])
+    assert.equal(
+      Profile.safeParse({
+        id: 'p1',
+        name: 'Desk',
+        links: [{id: 'a', label: 'A', target}],
+      }).success,
+      false,
+      target,
+    );
+  assert.equal(
+    Profile.safeParse({id: 'p1', name: 'Desk', links: [links[0], links[0]]})
+      .success,
+    false,
+  );
+});

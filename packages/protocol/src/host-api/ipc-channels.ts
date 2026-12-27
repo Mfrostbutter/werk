@@ -321,6 +321,7 @@ export const invokeChannels = {
   listAgentSessions: 'sessions:list',
   searchAgentSessions: 'sessions:search',
   revealAgentSessionFile: 'sessions:reveal',
+  openProfileLink: 'profiles:open-link',
   readAgentSessionTranscript: 'sessions:transcript',
   importAgentSession: 'sessions:import',
   accountStatus: 'account:status',

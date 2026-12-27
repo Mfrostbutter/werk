@@ -62,6 +62,7 @@ import {ProjectTile} from '@/features/projects';
 import {ScratchpadPage} from '@/features/scratchpad';
 import {SettingsPage} from '@/features/settings';
 import {railItemShown} from '@/features/settings/operator-mode';
+import {useProfileLinks} from '@/features/settings/use-settings';
 import {NEED_DOT, sideNeed, useProjectSort} from '@/features/sidebar';
 import {archiveThreads} from '@/lib/archive';
 import {useBranding} from '@/lib/branding';
@@ -238,6 +239,7 @@ const Rail = memo(function Rail({
   const showNames = useRailNames();
   const showBots = useRailBots();
   const showScratchpad = useRailScratchpad();
+  const profileLinks = useProfileLinks();
   const shown = (item: Parameters<typeof railItemShown>[0]) =>
     railItemShown(item, operator, operatorMemory);
 
@@ -607,6 +609,31 @@ const Rail = memo(function Rail({
               <NotebookTextIcon size={iconSize} />
             </RailButton>
           )}
+          {profileLinks.map(link => {
+            const web = /^https?:/i.test(link.target);
+            const Icon = modIcon(
+              link.icon ?? (web ? 'external-link' : 'folder'),
+            );
+
+            return (
+              <RailButton
+                key={`link:${link.id}`}
+                label={link.label}
+                showLabel={showNames}
+                status={web ? 'Opens in your browser' : 'Opens the folder'}
+                active={false}
+                onClick={() =>
+                  void local()
+                    ?.openProfileLink(link.id)
+                    .catch((err: unknown) =>
+                      notify(ipcErrorMessage(err), 'error'),
+                    )
+                }
+              >
+                <Icon size={iconSize} />
+              </RailButton>
+            );
+          })}
           {modUi.railPages.map(page => {
             const Icon = modIcon(page.icon);
             const isActive =
@@ -624,12 +651,17 @@ const Rail = memo(function Rail({
                   label={page.title}
                   showLabel={showNames}
                   active={isActive}
-                  dot={
+                  status={
+                    typeof page.badge === 'number' && page.badge > 0
+                      ? `${page.badge} waiting`
+                      : undefined
+                  }
+                  count={
                     page.badge !== undefined &&
                     page.badge !== '' &&
                     page.badge !== 0
-                      ? NEED_DOT.waiting
-                      : null
+                      ? page.badge
+                      : undefined
                   }
                   onClick={() => onOpenModRail?.(page.modId, page.id)}
                 >
@@ -810,6 +842,7 @@ function RailButton({
   status,
   shortcut,
   dot,
+  count,
   cutout = false,
   children,
   className,
@@ -828,6 +861,8 @@ function RailButton({
   shortcut?: string;
   /** One of NEED_DOT's classes, drawn in the top right corner. */
   dot?: string | null;
+  /** A count drawn as a red bubble in the top right corner, in place of the dot. */
+  count?: string | number;
   /** Rings the dot in the floor's colour, a gap that sets it apart from an icon that reaches the corner, like a bot's face. */
   cutout?: boolean;
   children: ReactNode;
@@ -859,17 +894,28 @@ function RailButton({
   const base =
     'relative flex shrink-0 items-center rounded-[9px] text-muted-ink transition-[background-color,color,box-shadow,transform] duration-(--duration-fast) ease-(--ease-out)';
 
-  const dotMark = dot && (
+  const countMark = count !== undefined && (
     <span
       aria-hidden
-      className={cn(
-        'absolute flex',
-        tile ? 'top-0.5 right-0.5' : 'top-1.5 right-1.5',
-      )}
+      className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[10px] leading-none font-semibold text-floor ring-2 ring-floor"
     >
-      <span className={cn(dot, (tile || cutout) && 'ring-2 ring-floor')} />
+      {typeof count === 'number' && count > 99 ? '99+' : count}
     </span>
   );
+
+  const dotMark =
+    countMark ||
+    (dot && (
+      <span
+        aria-hidden
+        className={cn(
+          'absolute flex',
+          tile ? 'top-0.5 right-0.5' : 'top-1.5 right-1.5',
+        )}
+      >
+        <span className={cn(dot, (tile || cutout) && 'ring-2 ring-floor')} />
+      </span>
+    ));
 
   const focus =
     'cursor-pointer outline-none focus-visible:outline-3 focus-visible:outline-focus-ring focus-visible:outline-solid';

@@ -66,6 +66,7 @@ import {
   useBots,
 } from '@/features/bots';
 import {botsInWorkspace, computeBotWaitingMap} from '@/features/bots/bot-tree';
+import {countRelayedAsks} from '@/features/browser/agent-ask';
 import {browserTitle, isBrowserTabId} from '@/features/browser/browser-tabs';
 import {
   anchor,
@@ -511,8 +512,15 @@ export function App() {
   );
 
   const [contextOpen, setContextOpen] = useState(false);
-  // A finished browser task's panel the user closed; a new task shows again.
-  const [hiddenAsk, setHiddenAsk] = useState<string | null>(null);
+  // Finished browser tasks' panels the user closed; new tasks show again.
+  const [hiddenAskIds, setHiddenAskIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+
+  const dismissAsk = useCallback((id: string) => {
+    setHiddenAskIds(prev => (prev.has(id) ? prev : new Set([...prev, id])));
+  }, []);
+
   // The thread an agent commit was asked for in from the review page, for its changes bar to show once it's back.
   const [agentCommitAsked, setAgentCommitAsked] = useState<string | null>(null);
   const [pageRef, pageFade, pageEl] = useScrollFade<HTMLElement>();
@@ -7719,8 +7727,17 @@ export function App() {
           filePulse={filePulse}
           askingClose={askingClose}
           setAskingClose={setAskingClose}
-          hiddenAsk={hiddenAsk}
-          setHiddenAsk={setHiddenAsk}
+          chatCovered={chatCovered || showingProjectPage}
+          relayedAskCount={countRelayedAsks(
+            (botRequests ?? [])
+              .filter(r => r.state === 'needs-you')
+              .map(r => r.toId),
+            openBotOf
+              ? (botWaitingMap.get(openBotOf.id)?.delegatedWaiting ?? [])
+              : [],
+          )}
+          hiddenAskIds={hiddenAskIds}
+          onDismissAsk={dismissAsk}
           answer={answer}
           onOpenArtifactTab={openArtifactTab}
           onToChat={toChat}

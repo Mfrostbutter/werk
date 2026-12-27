@@ -66,7 +66,7 @@ import {
 import {computeBotWaitingMap} from '@/features/bots/bot-tree';
 import {showBrowserPeek} from '@/features/browser/agent-ask';
 import {BrowserPeek} from '@/features/browser/browser-peek';
-import {isBrowserTabId} from '@/features/browser/browser-tabs';
+import {browserTitle, isBrowserTabId} from '@/features/browser/browser-tabs';
 import {
   anchor,
   ChangesBar,
@@ -160,6 +160,7 @@ import {
 import {
   isModEnabledForWorkspace,
   ModComposerBanner,
+  modIcon,
   ModRightSidebar,
   ModUiContext,
   openModTab,
@@ -215,6 +216,8 @@ import {
 import {useSkills} from '@/features/skills';
 import {
   ArchivedThreadBar,
+  type NewTabMenuProps,
+  type OpenTabChoice,
   type PaneAction,
   pinnedFirst,
   type StripPage,
@@ -2033,6 +2036,7 @@ export function App() {
     newSubThread(): void;
     archiveThread(): void;
     newTab(): void;
+    newBrowser(): void;
     split(edge: 'right' | 'bottom'): void;
     settings(): void;
     cycleTab(step: 1 | -1): void;
@@ -2048,6 +2052,7 @@ export function App() {
     newSubThread: () => {},
     archiveThread: () => {},
     newTab: () => {},
+    newBrowser: () => {},
     split: () => {},
     settings: () => {},
     cycleTab: () => {},
@@ -2074,6 +2079,10 @@ export function App() {
     onNewTabKey: () => {
       flushSync(followFrame);
       keys.current.newTab();
+    },
+    onNewBrowserKey: () => {
+      flushSync(followFrame);
+      keys.current.newBrowser();
     },
     onSplitKey: edge => {
       flushSync(followFrame);
@@ -3785,15 +3794,39 @@ export function App() {
         return;
       void archiveThreads([thread.id]);
     },
-    // Cmd+T opens the new-artefact tab, from the chat or any other tab.
+    // Cmd+T opens the New artefact tab in the focused pane.
     newTab: () => {
       if (!showingStrip) return;
-      const pane =
+      newArtifactIn(
+        showingNewArtifactInOtherPane && !showingTab && newArtifactPane
+          ? newArtifactPane.id
+          : panes.focus,
+      );
+    },
+    // Cmd+Shift+B opens a new built-in browser tab in the focused pane.
+    newBrowser: () => {
+      if (!showingStrip || !local || !session.threadId) return;
+      const targetPane =
         showingNewArtifactInOtherPane && !showingTab && newArtifactPane
           ? newArtifactPane.id
           : panes.focus;
 
-      newArtifactIn(pane);
+      const target =
+        panes.openingIn?.pane === targetPane
+          ? panes.openingIn
+          : panes.key
+            ? {key: panes.key, pane: targetPane}
+            : null;
+
+      if (showingNewArtifact) closePage('new-artifact');
+      void tabs.browserTabs
+        .open()
+        .then(id => {
+          if (!id) return;
+          if (target) panes.putIn(id, target);
+          setActiveTabId(id);
+        })
+        .catch((err: unknown) => console.error(err));
     },
     // Cmd+D (right) and Cmd+Shift+D (down) split the focused pane and open the new-artefact page in it.
     split: edge => splitNewArtifact(edge),
@@ -4614,13 +4647,14 @@ export function App() {
     openPage({kind: 'new-artifact'});
   };
 
-  /** Splits the focused pane on `edge` and opens the new-artefact page inside the new pane. */
-  const splitNewArtifact = (edge: Edge) => {
+  /** Splits `paneId` (or the focused pane) on `edge` and opens the new-artefact page inside the new pane. */
+  const splitNewArtifact = (edge: Edge, paneId?: string) => {
     if (!showingStrip || isMobile) return;
     const beside =
-      showingNewArtifactInOtherPane && !showingTab && newArtifactPane
+      paneId ??
+      (showingNewArtifactInOtherPane && !showingTab && newArtifactPane
         ? newArtifactPane.id
-        : panes.focus;
+        : panes.focus);
 
     const created = panes.openInSplit(NEW_ARTIFACT_TAB, edge, beside, {
       focus: false,
@@ -7029,6 +7063,152 @@ export function App() {
       };
     };
 
+  /** Options for a pane's + dropdown: new tabs, split pane, open tabs/artefacts, and mod views. */
+  const newTabMenuOf = (pane: ShownPane): NewTabMenuProps => {
+    const {artifactTabs, fileTabs, commandTabs, browserTabs, toolTabs} = tabs;
+    const target =
+      panes.openingIn?.pane === pane.id
+        ? panes.openingIn
+        : panes.key
+          ? {key: panes.key, pane: pane.id}
+          : null;
+
+    const showInPane = (id: string) => {
+      if (showingNewArtifact) closePage('new-artifact');
+      if (target) panes.putIn(id, target);
+      setActiveTabId(id);
+    };
+
+    const open = new Map<string, OpenTabChoice>();
+    for (const t of browserTabs.tabs)
+      open.set(t.id, {id: t.id, title: browserTitle(t), kind: 'browser'});
+    for (const t of fileTabs.tabs)
+      open.set(t.id, {
+        id: t.id,
+        title: t.pick
+          ? t.title
+          : (t.path.split('/').filter(Boolean).at(-1) ?? t.title),
+        kind: t.pick ? 'explorer' : 'file',
+      });
+    for (const t of commandTabs.tabs)
+      open.set(t.id, {id: t.id, title: t.title, kind: 'command'});
+    for (const t of toolTabs)
+      open.set(t.id, {id: t.id, title: t.title, kind: 'terminal'});
+    const openTabs = tabs.order.flatMap(id => {
+      const t = open.get(id);
+
+      return t ? [t] : [];
+    });
+
+    const hasShell = Boolean(local || where.placement === 'cloud');
+    const folders =
+      project?.sources
+        .filter(a => a.kind === 'folder' || where.placement === 'cloud')
+        .map(a => a.name) ?? [];
+
+    const availableModArtifacts = (modUi.snapshot.artifacts ?? []).filter(a => {
+      if (a.when === 'git') return workspaceHasGit;
+      if (a.when === 'thread') return scheduleThread !== undefined;
+
+      return true;
+    });
+
+    return {
+      onNewThread:
+        listedWorkspace.projects.length > 0
+          ? () => {
+              if (showingNewArtifact) closePage('new-artifact');
+              newThread();
+            }
+          : undefined,
+      folders,
+      onNewTerminal: hasShell
+        ? (i?: number) => {
+            if (showingNewArtifact) closePage('new-artifact');
+            void tabs.openTerminalTab(i).then(id => {
+              if (id && target) panes.putIn(id, target);
+            });
+          }
+        : undefined,
+      onNewBrowser:
+        local && session.threadId
+          ? () => {
+              if (showingNewArtifact) closePage('new-artifact');
+              void browserTabs
+                .open()
+                .then(id => id && showInPane(id))
+                .catch((err: unknown) => console.error(err));
+            }
+          : undefined,
+      onOpenExplorer: () => {
+        showInPane(fileTabs.openPicker());
+        showFiles();
+      },
+      onOpenNewArtifact: () => newArtifactIn(pane.id),
+      onSplit: isMobile ? undefined : edge => splitNewArtifact(edge, pane.id),
+      openTabs,
+      onOpenTab: showInPane,
+      artifacts: [...artifacts.byGroup.values()].map(a => {
+        const v = versionAt(a, null);
+
+        return {
+          group: a.group,
+          title: v.title,
+          kind: v.kind,
+          versions: a.versions.length,
+        };
+      }),
+      onOpenArtifact: group => {
+        if (showingNewArtifact) closePage('new-artifact');
+        const existing = artifactTabs.tabs.find(t => t.group === group);
+        if (existing) setActiveTabId(existing.id);
+        else showInPane(artifactTabs.open({group, n: null, page: 0}));
+      },
+      modArtifacts: availableModArtifacts.map(a => {
+        const Icon = modIcon(a.icon);
+
+        return {
+          id: `${a.modId}:${a.id}`,
+          title: a.title,
+          modName: a.modName,
+          icon: <Icon size={14} />,
+        };
+      }),
+      onOpenModArtifact: id => {
+        if (showingNewArtifact) closePage('new-artifact');
+        const artifact = availableModArtifacts.find(
+          a => `${a.modId}:${a.id}` === id,
+        );
+
+        if (artifact) {
+          showInPane(
+            tabs.modArtifactTabs.open({
+              modId: artifact.modId,
+              artifactId: artifact.id,
+              title: artifact.title,
+              icon: artifact.icon,
+            }),
+          );
+        }
+      },
+      modPanels: openableModPanels.map(p => {
+        const Icon = modIcon(p.icon);
+
+        return {
+          id: `${p.modId}:${p.id}`,
+          title: p.title,
+          modName: p.modName,
+          icon: <Icon size={14} />,
+        };
+      }),
+      onOpenModPanel: id => {
+        if (showingNewArtifact) closePage('new-artifact');
+        const panel = openableModPanels.find(p => `${p.modId}:${p.id}` === id);
+        if (panel) openModPanel(panel.modId, panel.id);
+      },
+    };
+  };
+
   /** A pane's tab strip: its tabs, and the chat and the chat's pages in the pane that has them. */
   const paneStrip = (pane: ShownPane, drag: TabDrag | undefined) => {
     const hasChat = pane.tabs.includes(CHAT);
@@ -7053,6 +7233,7 @@ export function App() {
           }
           drag={isMobile ? undefined : drag}
           actionsOf={tabActionsOf(pane)}
+          newTabMenu={newTabMenuOf(pane)}
           onChat={toChat}
           onSelect={selectTab}
           onNewArtifact={() => newArtifactIn(pane.id)}

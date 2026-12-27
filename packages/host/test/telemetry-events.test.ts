@@ -735,6 +735,8 @@ describe('End-to-end telemetry emission & scrubbing', () => {
       threads: {invalidateAll: () => {}} as never,
       projectAt: () => undefined,
       telemetry,
+      infisical: undefined as never,
+      settings: {activeProfile: null},
     });
 
     await h.mcp({

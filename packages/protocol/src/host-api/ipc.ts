@@ -7,6 +7,8 @@ import {
   MAX_ANSWER_CHARS,
   type McpCatalog,
   McpCatalogQuery,
+  McpInfisicalRequest,
+  type McpInfisicalStatus,
   McpRequest,
   type McpView,
   MemoryChange,
@@ -1197,6 +1199,8 @@ export const invokes = {
   mcp: returns<McpView>()(z.tuple([McpRequest])),
   /** Known servers to add; answers at once, and `mcpChanged` follows when registry results or logos arrive. */
   mcpCatalog: returns<McpCatalog>()(z.tuple([McpCatalogQuery])),
+  /** Reads or changes the Infisical source of MCP secrets; `mcpChanged` follows when its values change. */
+  mcpInfisical: returns<McpInfisicalStatus>()(z.tuple([McpInfisicalRequest])),
   /** Claims a pending `werk://mcp/install` deep-link prefill held by main, if any. */
   takePendingMcpInstall: returns<McpInstallRequest | null>()(none),
   /** Claims a pending `werk://scratchpad/<pad>/<key>` deep link held by main, if any. */

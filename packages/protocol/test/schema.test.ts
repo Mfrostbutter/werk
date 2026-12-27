@@ -20,6 +20,11 @@ import {
   McpCatalog,
   McpCatalogEntry,
   mcpCatalogInfo,
+  McpInfisicalConnection,
+  McpInfisicalRequest,
+  McpInfisicalStatus,
+  McpProposalRequest,
+  McpRequest,
   mcpSecretRefs,
   MemoryScope,
   memoryScopeKey,
@@ -394,6 +399,141 @@ test('secret references are found in every part of a server config', () => {
   );
 
   assert.deepEqual(mcpSecretRefs({url: 'https://x/${bad-name}'}), []);
+});
+
+test('an Infisical connection gets its defaults and its limits', () => {
+  const base = {
+    siteUrl: ' https://secrets.example.com ',
+    clientId: 'client-1',
+    clientSecret: 'shh',
+    projectId: 'project-1',
+    environment: 'prod',
+  };
+
+  assert.deepEqual(McpInfisicalConnection.parse(base), {
+    ...base,
+    siteUrl: 'https://secrets.example.com',
+    paths: ['/'],
+    recursive: false,
+    refreshMinutes: 5,
+  });
+
+  // The client secret may be left out to keep the saved one, but never sent empty.
+  const {clientSecret: _, ...noSecret} = base;
+  assert.equal(McpInfisicalConnection.parse(noSecret).clientSecret, undefined);
+  const refused = [
+    {...base, clientSecret: ''},
+    {...base, siteUrl: ' '},
+    {...base, projectId: ''},
+    {...base, environment: ''},
+    {...base, paths: []},
+    {...base, paths: ['']},
+    {...base, paths: Array.from({length: 21}, () => '/a')},
+    {...base, refreshMinutes: 0},
+    {...base, refreshMinutes: 1441},
+    {...base, refreshMinutes: 1.5},
+    {...base, recursive: 'yes'},
+  ];
+
+  for (const input of refused)
+    assert.equal(
+      McpInfisicalConnection.safeParse(input).success,
+      false,
+      JSON.stringify(input),
+    );
+
+  assert.equal(
+    McpInfisicalConnection.parse({...base, refreshMinutes: 1440})
+      .refreshMinutes,
+    1440,
+  );
+});
+
+test('Infisical requests are their own call, apart from MCP requests and agent proposals', () => {
+  const connection = {
+    siteUrl: 'https://secrets.example.com',
+    clientId: 'client-1',
+    clientSecret: 'shh',
+    projectId: 'project-1',
+    environment: 'prod',
+  };
+
+  const requests = [
+    {type: 'mcp.infisical.status'},
+    {type: 'mcp.infisical.save', connection},
+    {type: 'mcp.infisical.test', connection},
+    {type: 'mcp.infisical.refresh'},
+    {type: 'mcp.infisical.disconnect'},
+  ];
+
+  for (const req of requests) {
+    assert.equal(McpInfisicalRequest.safeParse(req).success, true, req.type);
+    assert.equal(invokes.mcpInfisical.args.safeParse([req]).success, true);
+    // Neither the MCP settings call nor an agent's proposal can carry one.
+    assert.equal(McpRequest.safeParse(req).success, false, req.type);
+    assert.equal(McpProposalRequest.safeParse(req).success, false, req.type);
+  }
+
+  assert.equal(
+    McpInfisicalRequest.safeParse({type: 'mcp.infisical.save'}).success,
+    false,
+  );
+
+  assert.equal(
+    McpInfisicalRequest.safeParse({type: 'mcp.infisical.delete'}).success,
+    false,
+  );
+
+  assert.equal(invokes.mcpInfisical.args.safeParse([]).success, false);
+});
+
+test('an Infisical status carries names and counts, and has no field for a secret', () => {
+  const status = {
+    configured: true,
+    connected: true,
+    hasClientSecret: true,
+    siteUrl: 'https://secrets.example.com',
+    clientId: 'client-1',
+    projectId: 'project-1',
+    environment: 'prod',
+    paths: ['/'],
+    recursive: false,
+    refreshMinutes: 5,
+    secretCount: 2,
+    lastRefreshAt: 1_700_000_000_000,
+    lastError: null,
+    conflicts: ['SHARED'],
+    skipped: 1,
+    sources: {SHARED: 'both', LOCAL: 'local', REMOTE: 'infisical'},
+  };
+
+  assert.deepEqual(McpInfisicalStatus.parse(status), status);
+  // Unknown fields, such as a client secret, are dropped rather than passed on.
+  const parsed = McpInfisicalStatus.parse({...status, clientSecret: 'shh'});
+  assert.equal('clientSecret' in parsed, false);
+  assert.equal(
+    McpInfisicalStatus.safeParse({...status, sources: {A: 'elsewhere'}})
+      .success,
+    false,
+  );
+
+  const empty = McpInfisicalStatus.parse({
+    configured: false,
+    connected: false,
+    hasClientSecret: false,
+    paths: ['/'],
+    recursive: false,
+    refreshMinutes: 5,
+    secretCount: 0,
+    lastRefreshAt: null,
+    lastError: null,
+    conflicts: [],
+    skipped: 0,
+    sources: {},
+    test: {ok: false, secretCount: 0, conflicts: [], skipped: 0, error: 'no'},
+  });
+
+  assert.equal(empty.test?.error, 'no');
 });
 
 test('catalog entries describe exactly the secrets their config needs, and proposals carry them without the config', () => {

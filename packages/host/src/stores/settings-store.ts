@@ -82,6 +82,7 @@ import type {DocumentStore} from '../data/storage';
 import {type HostEnv, onOwnMachine} from '../env';
 import {hostId} from '../host-id';
 import {logger} from '../log';
+import type {InfisicalConfig} from '../secret-sources/infisical';
 
 const log = logger('settings');
 
@@ -291,7 +292,12 @@ interface StoredAuth {
   mcpSecrets?: Record<string, string>;
   /** OAuth registrations and tokens for MCP servers, by server URL. */
   mcpAuth?: Record<string, string>;
+  /** The Infisical connection MCP secrets are read from. Kept on this device: never synced or exported. */
+  infisical?: StoredInfisical;
 }
+
+/** A saved Infisical connection; `clientSecret` goes through the host's cipher. */
+type StoredInfisical = InfisicalConfig;
 
 /** 4: secrets live in `auth.json`. */
 const VERSION = 5;
@@ -399,6 +405,8 @@ export class SettingsStore {
   }
   private data: StoredSettings;
   private auth: StoredAuth = {};
+  /** Secret values other parts of the host hold in memory, e.g. ones read from Infisical. */
+  private readonly extraSecretValues: (() => Iterable<string>)[] = [];
   /** The versions of the files this copy last read or wrote. */
   private version = 0;
   private authVersion = 0;
@@ -1007,6 +1015,7 @@ export class SettingsStore {
       a.daytona?.apiKey,
       a.daytona?.gitToken,
       ...Object.values(a.mcpSecrets ?? {}),
+      a.infisical?.clientSecret,
     ];
 
     for (const value of encrypted) {
@@ -1046,6 +1055,10 @@ export class SettingsStore {
       } catch {
         // Ignore malformed entries.
       }
+    }
+
+    for (const source of this.extraSecretValues) {
+      for (const value of source()) if (value) yield value;
     }
   }
 
@@ -2788,6 +2801,30 @@ export class SettingsStore {
 
     this.data.models = this.data.models.filter(m => m.id !== id);
     this.clearRemovedSelections(new Set([id]));
+    this.save();
+  }
+
+  /** Adds a source of secret values held outside this store, so `secretValues` covers them too. */
+  addSecretValues(source: () => Iterable<string>): void {
+    this.extraSecretValues.push(source);
+  }
+
+  /** The saved Infisical connection with its client secret decrypted (empty when unreadable); null without one. */
+  get infisicalConnection(): InfisicalConfig | null {
+    const saved = this.auth.infisical;
+    if (!saved) return null;
+
+    return {...saved, clientSecret: this.decrypt(saved.clientSecret) ?? ''};
+  }
+
+  /** Saves the Infisical connection, or forgets it when null. The client secret is encrypted like MCP secrets. */
+  setInfisicalConnection(config: InfisicalConfig | null): void {
+    if (config)
+      this.auth.infisical = {
+        ...config,
+        clientSecret: this.encrypt(config.clientSecret) ?? '',
+      };
+    else delete this.auth.infisical;
     this.save();
   }
 

@@ -3239,7 +3239,7 @@ test('a managed profiles file wins over saved profiles, refuses changes, and is 
   }
 });
 
-test('a malformed managed profiles file is ignored with a warning', async () => {
+test('a malformed managed profiles file fails closed with a warning', async () => {
   const {SettingsStore, catalog} = await load();
   const {setLogSink} = await import('../src/log.ts');
   const tmp = mkdtempSync(path.join(tmpdir(), 'loop-settings-managed-bad-'));
@@ -3267,13 +3267,16 @@ test('a malformed managed profiles file is ignored with a warning', async () => 
     for (const [i, text] of bad.entries()) {
       writeFileSync(path.join(tmp, 'managed-profiles.json'), text);
       const store = await SettingsStore.open(testEnv(tmp));
-      assert.equal(store.toPublic(catalog).profilesManaged, false, text);
-      assert.deepEqual(store.toPublic(catalog).profiles, []);
+      const shown = store.toPublic(catalog);
+      assert.equal(shown.profilesManaged, true, text);
+      assert.match(
+        shown.profilesError?.file ?? '',
+        /managed-profiles\.json$/,
+        text,
+      );
+
       assert.equal(warnings.length, i + 1, text);
       assert.match(warnings[i]!, /^\[settings\] managed-profiles\.json/);
-      // Still the person's to change.
-      store.update({profiles: [{id: 'mine', name: 'Mine'}]});
-      await store.flush();
       rmSync(path.join(tmp, 'settings.json'), {force: true});
     }
   } finally {

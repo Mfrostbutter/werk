@@ -219,6 +219,8 @@ export class McpService {
   /** Non-preview workspace checkouts that have been opened, so global removal preserves their secrets. */
   private readonly openWorkspaces = new Map<string, McpWorkspace>();
   private readonly connectBudgetMs: number;
+  /** Whether servers have been started at least once. */
+  private everStarted = false;
 
   constructor(opts: McpServiceOptions = {}) {
     this.connectBudgetMs = opts.connectBudgetMs ?? CONNECT_BUDGET_MS;
@@ -409,6 +411,32 @@ export class McpService {
       ]);
 
     return this.server(name, workspace);
+  }
+
+  /**
+   * Applies new values of the named secrets, e.g. ones rotated in an outside source: servers whose config refers to
+   * one are reconnected with the new value, and ones that were waiting for it start. Other servers are left alone.
+   */
+  async secretsChanged(names: readonly string[]): Promise<void> {
+    if (names.length === 0) return;
+    const changed = new Set(names);
+
+    for (const project of [null, ...this.openWorkspaces.values()]) {
+      const affected = this.plan(project, this.files(project)).filter(p =>
+        mcpSecretRefs(p.server.config).some(n => changed.has(n)),
+      );
+
+      if (affected.length === 0) continue;
+      const restart = affected
+        .filter(
+          p => (this.autoStart && this.everStarted) || this.manager.get(p.key),
+        )
+        .map(p => p.server.name);
+
+      // Connections whose filled-in config changed are closed here; `only` limits what is started again.
+      if (restart.length > 0) await this.sync(project, true, false, restart);
+      else await this.sync(project, false);
+    }
   }
 
   /** The `${NAME}` values of a config that no saved secret or environment variable provides. */
@@ -1342,6 +1370,8 @@ export class McpService {
 
     // Approving a draft workspace trusts its files for later; it never starts a server before the workspace exists.
     if (start && !workspace?.preview) {
+      if (!only) this.everStarted = true;
+
       for (const p of plans) {
         if (!p.launch) continue;
         if (only && !only.includes(p.server.name)) continue;

@@ -147,6 +147,14 @@ test('catalog lookups take an optional query or id', () => {
   assert.throws(() => parse('mcpCatalog'));
 });
 
+test('Infisical requests take one typed request', () => {
+  const status = {type: 'mcp.infisical.status'};
+  assert.deepEqual(parse('mcpInfisical', status), [status]);
+  assert.throws(() => parse('mcpInfisical', {type: 'mcp.infisical.save'}));
+  assert.throws(() => parse('mcpInfisical', {type: 'mcp.list'}));
+  assert.throws(() => parse('mcpInfisical'));
+});
+
 test('skill lookups take an optional project id', () => {
   assert.deepEqual(parse('skills', {}), [{}]);
   assert.deepEqual(parse('skills', {workspaceId: 'p1'}), [{workspaceId: 'p1'}]);

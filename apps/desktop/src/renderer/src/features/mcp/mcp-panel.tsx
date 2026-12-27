@@ -1,5 +1,6 @@
 import type {
   McpCatalogEntry,
+  McpInfisicalStatus,
   McpRequest,
   McpServerStatus,
   McpView,
@@ -15,6 +16,7 @@ import {
   SettingsSection,
 } from '@/components/settings-group';
 import {Alert, AlertDescription} from '@/components/ui/alert';
+import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {local} from '@/lib/host';
@@ -22,6 +24,8 @@ import {ipcErrorMessage} from '@/lib/ipc-error';
 
 import {CatalogAuth} from './catalog-auth';
 import {CommunitySectionHeader} from './community-section';
+import {secretSourceText} from './infisical-form';
+import {InfisicalSection} from './infisical-section';
 import {
   clearPendingMcpInstall,
   resolveMcpServerDialog,
@@ -33,6 +37,7 @@ import {ServerDialog, type ServerEntry} from './server-dialog';
 import {ServerRow, ServerTile} from './server-row';
 import {serverRowActions} from './server-status';
 import {isN8nOnlyClient} from './sign-in-clients';
+import {useInfisical} from './use-infisical';
 import {useMcpCatalog} from './use-mcp-catalog';
 import {useMcpView} from './use-mcp-view';
 import {useN8nDiscovery} from './use-n8n-discovery';
@@ -43,6 +48,7 @@ const PREVIEW_COUNT = 6;
 /** The MCP servers every project uses, and the secrets their configs refer to. */
 export function McpPanel() {
   const {view, error, send, run} = useMcpView();
+  const infisical = useInfisical();
   const [dialog, setDialog] = useState<{
     server?: McpServerStatus;
     custom?: boolean;
@@ -410,7 +416,8 @@ export function McpPanel() {
         )}
       </SettingsSection>
 
-      <Secrets view={view} run={run} />
+      <Secrets view={view} run={run} sources={infisical.status?.sources} />
+      {view.canSaveSecrets && <InfisicalSection infisical={infisical} />}
 
       {[
         ...view.problems.map(p => `${p.file}: ${p.error}`),
@@ -455,9 +462,12 @@ export function McpPanel() {
 function Secrets({
   view,
   run,
+  sources,
 }: {
   view: McpView;
   run: (req: McpRequest) => Promise<boolean>;
+  /** Where each name's value comes from, when the host reads some from Infisical. */
+  sources?: McpInfisicalStatus['sources'];
 }) {
   const [name, setName] = useState('');
   const [value, setValue] = useState('');
@@ -479,25 +489,45 @@ function Secrets({
       }
     >
       <SettingsCard>
-        {view.secrets.map(secret => (
-          <SettingsRow
-            key={secret}
-            title={<span className="font-mono">{secret}</span>}
-            description="Saved"
-          >
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              title={`Delete ${secret}`}
-              onClick={() =>
-                confirm(`Delete the secret ${secret}?`) &&
-                void run({type: 'mcp.setSecret', name: secret, value: null})
+        {view.secrets.map(secret => {
+          const source = sources?.[secret];
+          const remote = source === 'infisical' || source === 'both';
+
+          return (
+            <SettingsRow
+              key={secret}
+              title={
+                <span className="flex items-center gap-2">
+                  <span className="font-mono">{secret}</span>
+                  {remote && <Badge variant="secondary">Infisical</Badge>}
+                </span>
               }
+              description={secretSourceText(source)}
             >
-              <XIcon size={13} />
-            </Button>
-          </SettingsRow>
-        ))}
+              {source !== 'infisical' && (
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  title={
+                    source === 'both'
+                      ? `Delete the copy of ${secret} saved here`
+                      : `Delete ${secret}`
+                  }
+                  onClick={() =>
+                    confirm(
+                      source === 'both'
+                        ? `Delete the copy of ${secret} saved here? The Infisical value stays in use.`
+                        : `Delete the secret ${secret}?`,
+                    ) &&
+                    void run({type: 'mcp.setSecret', name: secret, value: null})
+                  }
+                >
+                  <XIcon size={13} />
+                </Button>
+              )}
+            </SettingsRow>
+          );
+        })}
         <SettingsRow title="Add a secret" description="A name and its value.">
           <form
             className="flex max-w-full flex-wrap items-center gap-2"

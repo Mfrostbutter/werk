@@ -158,6 +158,7 @@ import {
   useMentionApps,
 } from '@/features/mentions';
 import {
+  isModEnabledForWorkspace,
   ModComposerBanner,
   ModRightSidebar,
   ModUiContext,
@@ -1107,11 +1108,45 @@ export function App() {
   const issueThread = scheduleThread?.issue?.id ? scheduleThread : null;
 
   const currentFrontCover = frontCover(view);
+  const activeWorkspaceId = currentProject?.id ?? null;
+
+  const workspaceModPanels = useMemo(
+    () =>
+      modUi.snapshot.panels.filter(p =>
+        isModEnabledForWorkspace(modUi.snapshot, p.modId, activeWorkspaceId),
+      ),
+    [modUi.snapshot, activeWorkspaceId],
+  );
+
+  const workspaceModRailPages = useMemo(
+    () =>
+      modUi.snapshot.railPages.filter(p =>
+        isModEnabledForWorkspace(modUi.snapshot, p.modId, activeWorkspaceId),
+      ),
+    [modUi.snapshot, activeWorkspaceId],
+  );
+
+  const workspaceModArtifacts = useMemo(
+    () =>
+      (modUi.snapshot.artifacts ?? []).filter(a =>
+        isModEnabledForWorkspace(modUi.snapshot, a.modId, activeWorkspaceId),
+      ),
+    [modUi.snapshot, activeWorkspaceId],
+  );
+
+  const workspaceModCommands = useMemo(
+    () =>
+      modUi.snapshot.commands.filter(c =>
+        isModEnabledForWorkspace(modUi.snapshot, c.modId, activeWorkspaceId),
+      ),
+    [modUi.snapshot, activeWorkspaceId],
+  );
+
   const railCoverForPanels =
     currentFrontCover?.kind === 'mod' ? currentFrontCover : null;
 
   const activeModRailForPanels = railCoverForPanels
-    ? (modUi.snapshot.railPages.find(
+    ? (workspaceModRailPages.find(
         p =>
           p.modId === railCoverForPanels.modId &&
           p.id === railCoverForPanels.pageId,
@@ -1122,7 +1157,7 @@ export function App() {
     workspaceHasGit,
     scheduleThread !== undefined,
     issueThread !== null,
-    modUi.snapshot.panels,
+    workspaceModPanels,
     Boolean(
       projectsOn &&
       currentProject &&
@@ -1138,7 +1173,7 @@ export function App() {
 
   const shownBotPanelTabs = visibleBotPanelTabs(
     workspaceHasGit,
-    modUi.snapshot.panels,
+    workspaceModPanels,
   );
 
   const activeBotPanelTab = resolveBotPanelTab(botPanelTab, shownBotPanelTabs);
@@ -1149,7 +1184,7 @@ export function App() {
     ? shownBotPanelTabs
     : shownPanelTabs;
 
-  const openableModPanels = modUi.snapshot.panels.filter(p =>
+  const openableModPanels = workspaceModPanels.filter(p =>
     frontPanelTabs.includes(modPanelTabId(p.modId, p.id)),
   );
 
@@ -1161,6 +1196,17 @@ export function App() {
 
   const isBotChat = (id: string | null) =>
     Boolean(botsView?.bots.some(b => b.threadId === id));
+
+  const targetWorkspaceForOpening = () => {
+    const opening = modOpeningThread.current;
+    if (!opening) return activeWorkspaceId;
+
+    return (
+      workspace?.threads.find(t => t.id === opening)?.projectId ??
+      botsView?.bots.find(b => b.threadId === opening)?.projectId ??
+      activeWorkspaceId
+    );
+  };
 
   /** Opens or closes a phone's sheet for a bot chat or a thread. Only one is ever open. */
   const setMobileSheet = (bot: boolean, next: SetStateAction<boolean>) => {
@@ -1179,9 +1225,15 @@ export function App() {
 
   /** Brings a mod's panel to the front of the conversation it shows in. */
   const showModPanel = (modId: string, panelId: string) => {
+    const targetWorkspaceId = targetWorkspaceForOpening();
     const panel = modUi.snapshot.panels.find(
-      p => p.modId === modId && p.id === panelId,
+      p =>
+        p.modId === modId &&
+        p.id === panelId &&
+        isModEnabledForWorkspace(modUi.snapshot, p.modId, targetWorkspaceId),
     );
+
+    if (!panel) return;
 
     const tab = modPanelTabId(modId, panelId);
     const open = isBotChat(modOpeningThread.current ?? threadId)
@@ -1222,7 +1274,7 @@ export function App() {
     projectId,
     worktreeId: placeWorktreeId,
     artifacts,
-    modArtifacts: modUi.snapshot.artifacts ?? [],
+    modArtifacts: workspaceModArtifacts,
     items: transcript.items,
     running: transcript.running,
     setActiveTabId,
@@ -1499,8 +1551,12 @@ export function App() {
   );
 
   const modUiValue = useMemo(
-    () => ({...modUi, openBrowserTab: openModBrowserTab}),
-    [modUi, openModBrowserTab],
+    () => ({
+      ...modUi,
+      activeWorkspaceId,
+      openBrowserTab: openModBrowserTab,
+    }),
+    [modUi, activeWorkspaceId, openModBrowserTab],
   );
 
   // The workspace's Overview or Board: its own page, with no thread open, so nothing of a thread's (tabs, files) shows.
@@ -2062,9 +2118,8 @@ export function App() {
     },
     {
       title: (modId, commandId) =>
-        modUi.snapshot.commands.find(
-          c => c.modId === modId && c.id === commandId,
-        )?.title,
+        workspaceModCommands.find(c => c.modId === modId && c.id === commandId)
+          ?.title,
       run: (modId, commandId) =>
         runModCommand(
           modUi.snapshot,
@@ -2139,11 +2194,21 @@ export function App() {
         if (line !== undefined) revealFileLine(id, line);
       },
       openModPanel: (modId, panelId) => {
+        const targetWorkspaceId = targetWorkspaceForOpening();
         const panel = modUi.snapshot.panels.find(
-          p => p.modId === modId && p.id === panelId,
+          p =>
+            p.modId === modId &&
+            p.id === panelId &&
+            isModEnabledForWorkspace(
+              modUi.snapshot,
+              p.modId,
+              targetWorkspaceId,
+            ),
         );
 
-        if (panel?.railPage) {
+        if (!panel) return;
+
+        if (panel.railPage) {
           dispatch({
             type: 'cover',
             cover: {kind: 'mod', modId, pageId: panel.railPage},
@@ -2156,10 +2221,12 @@ export function App() {
       },
       closePanel: () => setFrontPanelOpen(false),
       openModRail: (modId, pageId) => {
-        const seq = ++modRailOpenSeqRef.current;
-        const page = modUi.snapshot.railPages.find(
+        const page = workspaceModRailPages.find(
           p => p.modId === modId && p.id === pageId,
         );
+
+        if (!page) return;
+        const seq = ++modRailOpenSeqRef.current;
 
         setPinnedModRail(null);
         dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
@@ -2189,6 +2256,12 @@ export function App() {
         }
       },
       openModRailThread: ({modId, pageId, threadId: targetThreadId}) => {
+        if (
+          !workspaceModRailPages.some(p => p.modId === modId && p.id === pageId)
+        ) {
+          return;
+        }
+
         const seq = ++modRailOpenSeqRef.current;
 
         if (targetThreadId === null) {
@@ -2206,6 +2279,23 @@ export function App() {
         }
       },
       openModArtifact: input => {
+        const targetWorkspaceId = targetWorkspaceForOpening();
+
+        if (
+          !(modUi.snapshot.artifacts ?? []).some(
+            a =>
+              a.modId === input.modId &&
+              a.id === input.artifactId &&
+              isModEnabledForWorkspace(
+                modUi.snapshot,
+                a.modId,
+                targetWorkspaceId,
+              ),
+          )
+        ) {
+          return;
+        }
+
         dispatch({type: 'leave'});
         const id = tabs.modArtifactTabs.open(input);
 
@@ -2541,7 +2631,7 @@ export function App() {
 
   const activeModCover = front?.kind === 'mod' ? front : null;
   const activeModRailPage = activeModCover
-    ? (modUi.snapshot.railPages.find(
+    ? (workspaceModRailPages.find(
         p => p.modId === activeModCover.modId && p.id === activeModCover.pageId,
       ) ?? null)
     : null;
@@ -2625,9 +2715,10 @@ export function App() {
       workspace?.activeThreadId === scheduleThread.id,
     ),
     issueThread,
-    modPanels: modUi.snapshot.panels,
+    modPanels: workspaceModPanels,
     modContext: {
       threadId: threadId ?? undefined,
+      workspaceId: currentProject?.id,
       projectId: currentProject?.id,
       workspacePath:
         currentProject?.sources[0]?.kind === 'folder'
@@ -2866,7 +2957,7 @@ export function App() {
       tab={activeBotPanelTab}
       onTab={setBotPanelTab}
       tabs={shownBotPanelTabs}
-      modPanels={modUi.snapshot.panels}
+      modPanels={workspaceModPanels}
     />
   );
 
@@ -2967,10 +3058,12 @@ export function App() {
           : openBotOf;
 
   const openModRail = (modId: string, pageId: string) => {
-    const seq = ++modRailOpenSeqRef.current;
-    const page = modUi.snapshot.railPages.find(
+    const page = workspaceModRailPages.find(
       p => p.modId === modId && p.id === pageId,
     );
+
+    if (!page) return;
+    const seq = ++modRailOpenSeqRef.current;
 
     setPinnedModRail(null);
     dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
@@ -3264,7 +3357,7 @@ export function App() {
               (pinnedModRail &&
               showingThreadArea &&
               threadId === pinnedModRail.threadId
-                ? (modUi.snapshot.railPages.find(
+                ? (workspaceModRailPages.find(
                     p =>
                       p.modId === pinnedModRail.modId &&
                       p.id === pinnedModRail.pageId,
@@ -3285,7 +3378,15 @@ export function App() {
                   page={sidebarPage}
                   context={{
                     threadId: threadId ?? undefined,
+                    workspaceId: projectId ?? undefined,
                     projectId: projectId ?? undefined,
+                    workspacePath:
+                      currentProject?.sources[0]?.kind === 'folder'
+                        ? currentProject.sources[0].path
+                        : undefined,
+                    branch: checkoutGit?.git
+                      ? (checkoutGit.branch ?? undefined)
+                      : undefined,
                   }}
                 />
               ),
@@ -3604,6 +3705,7 @@ export function App() {
   /** Where the user is, as a mod's command, panel or page is told. */
   const modContext: ModRenderContext = {
     threadId: session.threadId ?? undefined,
+    workspaceId: project?.id,
     projectId: project?.id,
     workspacePath:
       project?.sources[0]?.kind === 'folder'
@@ -4160,9 +4262,9 @@ export function App() {
       openBots,
       toggleTerminal:
         project && shells ? () => keys.current.toggleTerminal() : undefined,
-      modCommands: modUi.snapshot.commands,
+      modCommands: workspaceModCommands,
       modPanels: openableModPanels,
-      modRailPages: modUi.snapshot.railPages,
+      modRailPages: workspaceModRailPages,
       modContext,
       openModPanel,
       openModRail,
@@ -7252,7 +7354,7 @@ export function App() {
                   fork={fork}
                   rewind={rewind}
                   modPanels={openableModPanels}
-                  modArtifacts={(modUi.snapshot.artifacts ?? []).filter(a => {
+                  modArtifacts={workspaceModArtifacts.filter(a => {
                     if (a.when === 'git') return workspaceHasGit;
                     if (a.when === 'thread')
                       return scheduleThread !== undefined;
@@ -7406,7 +7508,7 @@ export function App() {
               place={where}
               local={Boolean(local)}
               modPanels={openableModPanels}
-              modArtifacts={(modUi.snapshot.artifacts ?? []).filter(a => {
+              modArtifacts={workspaceModArtifacts.filter(a => {
                 if (a.when === 'git') return workspaceHasGit;
                 if (a.when === 'thread') return scheduleThread !== undefined;
 
@@ -8006,9 +8108,13 @@ export function App() {
                         <ModRightSidebar
                           mod={selectedMod}
                           groups={mods.view?.groups ?? []}
+                          workspaces={mods.view?.workspaces ?? []}
                           paused={mods.view?.paused ?? false}
                           onToggle={enabled =>
                             mods.setEnabled(selectedMod.id, enabled)
+                          }
+                          onChangeWorkspaces={workspaceIds =>
+                            mods.setWorkspaces(selectedMod.id, workspaceIds)
                           }
                           onRetry={() => mods.retry(selectedMod.id)}
                           onApprove={() => mods.approve(selectedMod.id, true)}
@@ -8018,8 +8124,12 @@ export function App() {
                           onSaveSecrets={secrets =>
                             mods.setSecrets(selectedMod.id, secrets)
                           }
-                          onSaveSettings={nextSettings =>
-                            mods.setSettings(selectedMod.id, nextSettings)
+                          onSaveSettings={(nextSettings, workspaceId) =>
+                            mods.setSettings(
+                              selectedMod.id,
+                              nextSettings,
+                              workspaceId,
+                            )
                           }
                           onOpenFolder={() => mods.openFolder(selectedMod.id)}
                           onExport={async () => {

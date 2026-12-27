@@ -486,6 +486,9 @@ export function App() {
   );
 
   const [settingsSection, setSettingsSection] = useState<string | null>(null);
+  const [updatesSource, setUpdatesSource] = useState<
+    'navbar' | 'notice' | 'settings'
+  >('settings');
 
   const [memoryView, setMemoryView] = useStoredState<MemoryView>(
     'rokura.memoryView',
@@ -1946,6 +1949,7 @@ export function App() {
         restoreGroupPage(l.overview, projectsOn ? l.groupId : null);
       setSettingsTab(l.settingsTab as SettingsTabId);
       setSettingsProvider(l.settingsProvider);
+      setUpdatesSource('settings');
       setMemoryView(l.memoryView as MemoryView);
       if (l.todosView) todos.setView(l.todosView as TodosView);
       const tab = l.view.tab && tabs.tabOpen(l.view.tab) ? l.view.tab : null;
@@ -2088,17 +2092,31 @@ export function App() {
   );
 
   // Settings overlays the current view, so closing it returns to where the user was.
+  const selectSettingsTab = (tab: SettingsTabId) => {
+    setSettingsProvider(null);
+    setUpdatesSource('settings');
+    setSettingsTab(tab);
+  };
+
   const openSettings = (
     tab?: SettingsTabId,
-    opts?: {provider?: string | null; section?: string | null},
+    opts?: {
+      provider?: string | null;
+      section?: string | null;
+      updatesSource?: 'navbar' | 'notice' | 'settings';
+    },
   ) => {
     if (tab) setSettingsTab(tab);
     setSettingsProvider(opts?.provider ?? null);
     setSettingsSection(opts?.section ?? null);
+    setUpdatesSource(opts?.updatesSource ?? 'settings');
     dispatch({type: 'cover', cover: {kind: 'rail', page: 'settings'}});
   };
 
-  const updateLabel = useUpdateNotice(local, () => openSettings('updates'));
+  const updateBadge = useUpdateNotice(local, () =>
+    openSettings('updates', {updatesSource: 'notice'}),
+  );
+
   useModThreadDraft();
   const {activePrompt: modPrompt, respondPrompt: respondModPrompt} =
     useModUiEffects({
@@ -7112,6 +7130,7 @@ export function App() {
                   settingsTab={settingsTab}
                   settingsProvider={settingsProvider}
                   settingsSection={settingsSection}
+                  updatesSource={updatesSource}
                   onSettingsSectionScrolled={() => setSettingsSection(null)}
                   onSettingsProvider={setSettingsProvider}
                   todos={todos}
@@ -7444,10 +7463,7 @@ export function App() {
                     usageTotalLabel={usageTotalLabel}
                     showSettings={showSettings && !railNav}
                     settingsTab={settingsTab}
-                    onSettingsTab={t => {
-                      setSettingsProvider(null);
-                      setSettingsTab(t);
-                    }}
+                    onSettingsTab={selectSettingsTab}
                     railNav={rail ? railNav : null}
                     showingUsage={showingUsage}
                     editingProject={editingProject}
@@ -7536,8 +7552,23 @@ export function App() {
                   Skip to main content
                 </button>
                 <WindowBar
-                  updateLabel={updateLabel}
-                  onUpdate={() => openSettings('updates')}
+                  updateLabel={updateBadge?.label}
+                  onUpdate={() => {
+                    if (updateBadge) {
+                      telemetry.track('update_button_clicked', {
+                        version: updateBadge.version,
+                        ...(updateBadge.releasesBehind !== undefined
+                          ? {
+                              releases_behind: updateBadge.releasesBehind,
+                              releases_behind_capped:
+                                updateBadge.releasesBehindCapped,
+                            }
+                          : {}),
+                      });
+                    }
+
+                    openSettings('updates', {updatesSource: 'navbar'});
+                  }}
                   sidebarOpen={columnShown}
                   onToggleSidebar={toggleSidebar}
                   panelOpen={rightOpen}
@@ -7567,10 +7598,7 @@ export function App() {
                           )?.name
                         : undefined
                     }
-                    onSettingsTab={tab => {
-                      setSettingsProvider(null);
-                      setSettingsTab(tab);
-                    }}
+                    onSettingsTab={selectSettingsTab}
                     todos={showingTodos ? todosLabel : null}
                     bots={showingBots ? 'Overview' : null}
                     memory={showingMemory ? memoryLabel : null}
@@ -7762,10 +7790,7 @@ export function App() {
                       settingsTab={
                         railView.kind === 'settings' ? settingsTab : null
                       }
-                      onSettingsTab={tab => {
-                        setSettingsProvider(null);
-                        setSettingsTab(tab);
-                      }}
+                      onSettingsTab={selectSettingsTab}
                       botsSection={
                         <BotsSection
                           bots={botsView?.bots ?? []}

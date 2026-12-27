@@ -474,8 +474,8 @@ function Secrets({
       hint={
         <>
           Tokens for server configs: write {'${NAME}'} in a command, environment
-          value or header. Encrypted with your OS keychain; environment
-          variables of the same name work too.
+          value or header. Saved unencrypted in this app's data on this
+          computer; environment variables of the same name work too.
         </>
       }
     >

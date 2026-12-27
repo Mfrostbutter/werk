@@ -2,10 +2,14 @@ import path from 'node:path';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
+import {INFISICAL_NOT_ALLOWED_ERROR} from '../secret-sources/infisical-secrets';
 
 export function mcpHandlers(
-  ctx: Pick<AppContext, 'mcpService' | 'threads' | 'telemetry' | 'projectAt'>,
-): Pick<Handlers, 'mcp' | 'mcpCatalog'> {
+  ctx: Pick<
+    AppContext,
+    'mcpService' | 'threads' | 'telemetry' | 'projectAt' | 'infisical'
+  > & {settings: Pick<AppContext['settings'], 'activeProfile'>},
+): Pick<Handlers, 'mcp' | 'mcpCatalog' | 'mcpInfisical'> {
   const service = () => {
     if (!ctx.mcpService)
       throw new Error('MCP management is disabled for this host.');
@@ -14,6 +18,27 @@ export function mcpHandlers(
   };
 
   return {
+    async mcpInfisical(req) {
+      const infisical = ctx.infisical;
+      if (!infisical)
+        throw new Error('MCP management is disabled for this host.');
+      // Builder-only: an operator profile neither sees nor changes where secrets come from.
+      if (ctx.settings.activeProfile?.mode === 'operator')
+        throw new Error(INFISICAL_NOT_ALLOWED_ERROR);
+
+      switch (req.type) {
+        case 'mcp.infisical.status':
+          return infisical.status();
+        case 'mcp.infisical.save':
+          return infisical.save(req.connection);
+        case 'mcp.infisical.test':
+          return infisical.test(req.connection);
+        case 'mcp.infisical.refresh':
+          return infisical.refresh();
+        case 'mcp.infisical.disconnect':
+          return infisical.disconnect();
+      }
+    },
     async mcpCatalog(query) {
       if (query.discoverN8n !== undefined) {
         const detectedN8nUrl = await service().discoverN8n(query.discoverN8n);

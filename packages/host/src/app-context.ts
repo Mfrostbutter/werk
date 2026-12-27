@@ -101,6 +101,7 @@ import {profileSeesThread} from './profile-threads';
 import {resolveRuntime} from './runtime';
 import {threadEffort} from './runtime';
 import {ScriptRunner} from './scripts/script-runner';
+import {InfisicalSecrets} from './secret-sources/infisical-secrets';
 import {applySettings} from './settings-apply';
 import {SkillSourcesService} from './skills/skill-sources';
 import {sandboxMounts, type StoredWorktree} from './sources';
@@ -196,6 +197,8 @@ export class AppContext {
   readonly mcp: McpRuntime;
   /** Managed MCP service for desktop/host config mutations; absent when `env.mcp` overrides MCP. */
   readonly mcpService?: McpService;
+  /** MCP secrets read from Infisical; absent when `env.mcp` overrides MCP. */
+  readonly infisical?: InfisicalSecrets;
   follows?: ThreadFollows;
   botEvents?: BotEvents;
   /** The folders the open file tree shows, watched for changes. */
@@ -639,9 +642,26 @@ export class AppContext {
     );
 
     if (mcpStore) {
+      const infisical = new InfisicalSecrets({
+        settings,
+        onChange: names => {
+          void this.mcpService
+            ?.secretsChanged(names)
+            .catch(() => {})
+            .then(() => {
+              this.threads.invalidateAll();
+              push('mcpChanged', null);
+            });
+        },
+        onStatus: () => push('mcpChanged', null),
+      });
+
+      this.infisical = infisical;
+      settings.addSecretValues(() => infisical.secretValues());
+
       this.mcpService = new McpService({
         config: mcpStore,
-        secrets: settings.mcpSecrets,
+        secrets: infisical.store,
         auth: settings.mcpAuth,
         oauthCallback: env.mcpOAuthCallback,
         allowLocal: !env.cloudOnly,
@@ -661,6 +681,7 @@ export class AppContext {
       });
 
       this.mcp = this.mcpService;
+      infisical.start();
     } else {
       this.mcp =
         env.mcp && env.mcp !== 'disabled' ? env.mcp : emptyMcpRuntime();

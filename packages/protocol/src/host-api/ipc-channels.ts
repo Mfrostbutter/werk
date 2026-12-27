@@ -192,6 +192,7 @@ export const invokeChannels = {
   abortConflicts: 'conflicts:abort',
   mcp: 'mcp:request',
   mcpCatalog: 'mcp:catalog',
+  mcpInfisical: 'mcp:infisical',
   takePendingMcpInstall: 'mcp:take-pending-install',
   skills: 'skills:list',
   openSkill: 'skills:open',

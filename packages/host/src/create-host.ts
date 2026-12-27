@@ -443,6 +443,7 @@ export async function createHost({
         context.checkoutWatch.stop();
         context.dreamer.stop();
         context.scratchpad.stop();
+        context.infisical?.dispose();
         await bounded(
           Promise.allSettled([
             context.mods.stop(),

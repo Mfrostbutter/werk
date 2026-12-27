@@ -167,6 +167,41 @@ function isNewerChatGptOAuth(
   );
 }
 
+/** Parts of `auth.json` that stay on the device that saved them: never exported, synced or merged in. */
+const DEVICE_LOCAL_AUTH_KEYS: readonly string[] = ['infisical'];
+
+/** `auth.json` without its device-local parts; the text as it is when it has none or can't be read. */
+export function withoutDeviceLocalAuth(text: string): string {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (!isPlainObject(parsed)) return text;
+    if (!DEVICE_LOCAL_AUTH_KEYS.some(k => Object.hasOwn(parsed, k)))
+      return text;
+    for (const key of DEVICE_LOCAL_AUTH_KEYS) delete parsed[key];
+
+    return JSON.stringify(parsed, null, 2);
+  } catch {
+    return text;
+  }
+}
+
+/** Incoming `auth.json` with the device-local parts of the one it replaces carried over. */
+function keepDeviceLocalAuth(existingText: string, incomingText: string) {
+  try {
+    const existing: unknown = JSON.parse(existingText);
+    const incoming: unknown = JSON.parse(incomingText);
+    if (!isPlainObject(existing) || !isPlainObject(incoming))
+      return incomingText;
+    const kept = DEVICE_LOCAL_AUTH_KEYS.filter(k => Object.hasOwn(existing, k));
+    if (kept.length === 0) return incomingText;
+    for (const key of kept) incoming[key] = existing[key];
+
+    return JSON.stringify(incoming, null, 2);
+  } catch {
+    return incomingText;
+  }
+}
+
 export function mergeAuthJson(
   existingText: string,
   incomingText: string,
@@ -255,7 +290,8 @@ export function mergeAuthJson(
       k === 'credentials' ||
       k === 'mcpSecrets' ||
       k === 'mcpAuth' ||
-      k === 'daytona'
+      k === 'daytona' ||
+      DEVICE_LOCAL_AUTH_KEYS.includes(k)
     ) {
       continue;
     }
@@ -758,8 +794,9 @@ export async function exportSyncMeta(
   for (const name of docNames) {
     if (name === 'storage-gc.json' || name.startsWith('linear-cache/'))
       continue;
-    const text = await source.documents.read(name);
-    if (text === undefined) continue;
+    const read = await source.documents.read(name);
+    if (read === undefined) continue;
+    const text = name === 'auth.json' ? withoutDeviceLocalAuth(read) : read;
     documents[name] =
       name === 'auth.json' && decrypt
         ? transformAuthJson(text, v => unwrapPlain(decrypt.decrypt(v) ?? v))
@@ -883,8 +920,11 @@ export async function importSyncMeta(
     }
   }
 
-  for (const [name, rawText] of Object.entries(meta.documents)) {
+  for (const [name, metaText] of Object.entries(meta.documents)) {
     if (name.startsWith('linear-cache/')) continue;
+    const rawText =
+      name === 'auth.json' ? withoutDeviceLocalAuth(metaText) : metaText;
+
     const text =
       name === 'auth.json' && encrypt
         ? transformAuthJson(rawText, v => encrypt.encrypt(unwrapPlain(v)))
@@ -910,6 +950,17 @@ export async function importSyncMeta(
         result.documents++;
         continue;
       }
+    }
+
+    if (name === 'auth.json') {
+      const existing = await target.documents.read(name);
+      await target.documents.write(
+        name,
+        existing === undefined ? text : keepDeviceLocalAuth(existing, text),
+      );
+
+      result.documents++;
+      continue;
     }
 
     await target.documents.write(name, text);

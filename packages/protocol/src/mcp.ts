@@ -395,6 +395,90 @@ export function isMcpServerRequest(
   );
 }
 
+/** Where a secret name's value comes from; with `both`, Infisical's value is the one in use. */
+export const McpSecretSource = z.enum(['infisical', 'local', 'both']);
+export type McpSecretSource = z.infer<typeof McpSecretSource>;
+
+const infisicalText = (max: number) => z.string().trim().min(1).max(max);
+
+/** How the host reaches one Infisical project to read `${NAME}` values. It never writes there. */
+export const McpInfisicalConnection = z.object({
+  /** The site's address, e.g. https://secrets.example.com. Plain http only on a private network. */
+  siteUrl: infisicalText(2048),
+  /** The machine identity's Universal Auth client ID. */
+  clientId: infisicalText(200),
+  /** Its client secret. Absent keeps the saved one, which only works for the same site and client ID. */
+  clientSecret: z.string().min(1).max(1000).optional(),
+  projectId: infisicalText(200),
+  /** The environment's slug, e.g. prod. */
+  environment: infisicalText(200),
+  /** Folders to read; when a name is in two, the earlier one wins. */
+  paths: z.array(infisicalText(1024)).min(1).max(20).default(['/']),
+  /** Whether subfolders are read too. */
+  recursive: z.boolean().default(false),
+  refreshMinutes: z.number().int().min(1).max(1440).default(5),
+});
+export type McpInfisicalConnection = z.infer<typeof McpInfisicalConnection>;
+
+/** Requests about the Infisical source of MCP secrets. Its values never leave the host. */
+export const McpInfisicalRequest = z.discriminatedUnion('type', [
+  z.object({type: z.literal('mcp.infisical.status')}),
+  /** Saves the connection, replacing any saved one, and reads from it. */
+  z.object({
+    type: z.literal('mcp.infisical.save'),
+    connection: McpInfisicalConnection,
+  }),
+  /** Tries a connection without saving it. */
+  z.object({
+    type: z.literal('mcp.infisical.test'),
+    connection: McpInfisicalConnection,
+  }),
+  /** Reads the saved connection again now. */
+  z.object({type: z.literal('mcp.infisical.refresh')}),
+  /** Forgets the connection and every value read from it. */
+  z.object({type: z.literal('mcp.infisical.disconnect')}),
+]);
+export type McpInfisicalRequest = z.infer<typeof McpInfisicalRequest>;
+
+/** The Infisical source as clients see it: names and counts, never a value or the client secret. */
+export const McpInfisicalStatus = z.object({
+  /** Whether a connection is saved. */
+  configured: z.boolean(),
+  /** Whether the last read worked. */
+  connected: z.boolean(),
+  /** Whether a client secret is saved; the secret itself is never sent. */
+  hasClientSecret: z.boolean(),
+  siteUrl: z.string().optional(),
+  clientId: z.string().optional(),
+  projectId: z.string().optional(),
+  environment: z.string().optional(),
+  paths: z.array(z.string()),
+  recursive: z.boolean(),
+  refreshMinutes: z.number(),
+  /** How many secrets Infisical provides. */
+  secretCount: z.number(),
+  /** When values were last read, in epoch milliseconds; null before the first read. */
+  lastRefreshAt: z.number().nullable(),
+  lastError: z.string().nullable(),
+  /** Names found under more than one path. */
+  conflicts: z.array(z.string()),
+  /** How many keys were left out because their name can't be written as `${NAME}`. */
+  skipped: z.number(),
+  /** Every secret name, saved or from Infisical, and where its value comes from. */
+  sources: z.record(z.string(), McpSecretSource),
+  /** The outcome of `mcp.infisical.test`, only in its answer. */
+  test: z
+    .object({
+      ok: z.boolean(),
+      secretCount: z.number(),
+      conflicts: z.array(z.string()),
+      skipped: z.number(),
+      error: z.string().optional(),
+    })
+    .optional(),
+});
+export type McpInfisicalStatus = z.infer<typeof McpInfisicalStatus>;
+
 /** A `${NAME}` value a catalog entry's config needs, and where the user gets it. */
 export const McpCatalogSecret = z.object({
   name: McpSecretName,

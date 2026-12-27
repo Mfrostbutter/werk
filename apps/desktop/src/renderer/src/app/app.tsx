@@ -1862,10 +1862,17 @@ export function App() {
       readOnlyLocal
         ? null
         : (threadId ??
-          (draftProjectId && !cloudHere
+          (draftProjectId && !cloudHere && where.validWorktree
             ? {projectId: draftProjectId, worktreeId: placeWorktreeId}
             : null)),
-    [readOnlyLocal, threadId, draftProjectId, cloudHere, placeWorktreeId],
+    [
+      readOnlyLocal,
+      threadId,
+      draftProjectId,
+      cloudHere,
+      where.validWorktree,
+      placeWorktreeId,
+    ],
   );
 
   const git = useGitState(gitAt, allChanges, transcript.running, warnShared);
@@ -2788,7 +2795,7 @@ export function App() {
   const localTerminalRunner =
     local && !cloudHere ? onRunCommandInTerminal : undefined;
 
-  const localPlace = cloudHere ? null : place;
+  const localPlace = cloudHere || !where.validWorktree ? null : place;
   const projectWorktrees = currentProject?.worktrees ?? EMPTY_WORKTREES;
   // With one identity, or the panel's memoized contents would be made again on every render; it calls the function
   // this render defines further down.

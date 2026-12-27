@@ -283,7 +283,12 @@ function TaskRow({
             type="button"
             size="xs"
             variant="ghost"
-            disabled={running}
+            disabled={running || !task.projectId}
+            title={
+              task.projectId
+                ? 'Start a draft thread'
+                : 'Choose a workspace first'
+            }
             onClick={e => {
               e.stopPropagation();
               onRunInLoop();
@@ -296,7 +301,7 @@ function TaskRow({
             )}
           >
             {running ? <SpinnerIcon size={10} /> : <PlayIcon size={10} />}
-            {running ? 'Starting…' : 'Run'}
+            {running ? 'Opening…' : 'New thread'}
           </Button>
         )}
       </div>
@@ -600,12 +605,17 @@ export function TodosPage({
   todos,
   projects,
   defaultProjectId,
+  onStartDraftThread,
   onOpenThread,
   onOpenMcpSettings,
 }: {
   todos: TodosState;
   projects: Project[];
   defaultProjectId?: string | null;
+  onStartDraftThread?: (
+    task: TodoItem,
+    projectId: string,
+  ) => Promise<void> | void;
   onOpenThread: (threadId: string) => void;
   onOpenMcpSettings: () => void;
 }) {
@@ -834,27 +844,26 @@ export function TodosPage({
   };
 
   const handleRunInLoop = async (task: TodoItem) => {
-    if (runningId) return;
+    if (runningId || !task.projectId) return;
     setRunningId(task.id);
 
     try {
-      const updated = await todos.runInLoop(
-        task.id,
-        task.projectId ?? defaultProjectId ?? projects[0]?.id,
-      );
+      if (onStartDraftThread) {
+        await onStartDraftThread(task, task.projectId);
+      } else {
+        const updated = await todos.runInLoop(task.id, task.projectId);
 
-      selectTask(updated.id, true);
-      showNotice({
-        id: 'todo-run',
-        tone: 'done',
-        title: 'Started in n8n Werk',
-        duration: 2500,
-      });
+        selectTask(updated.id, true);
+
+        if (updated.thread) {
+          onOpenThread(updated.thread.id);
+        }
+      }
     } catch (err) {
       showNotice({
         id: 'todo-run-err',
         tone: 'error',
-        title: 'Could not start in n8n Werk',
+        title: 'Could not open draft thread',
         lines: [err instanceof Error ? err.message : String(err)],
       });
     } finally {
@@ -883,6 +892,11 @@ export function TodosPage({
       );
 
       selectTask(started.id, true);
+
+      if (started.thread) {
+        onOpenThread(started.thread.id);
+      }
+
       showNotice({
         id: 'todo-create',
         tone: 'done',

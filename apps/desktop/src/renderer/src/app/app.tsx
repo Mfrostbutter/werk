@@ -236,9 +236,14 @@ import {
   openImport,
 } from '@/features/thread-bundle';
 import {
+  clearPinnedTask,
+  formatPinnedTaskMessage,
+  setPinnedTask,
+  TaskDraftPin,
   TodoRightSidebar,
   TodosNav,
   type TodosView,
+  usePinnedTask,
   useTodos,
 } from '@/features/todos';
 import {awaitingUser, BotPeersContext, JobBar} from '@/features/transcript';
@@ -920,6 +925,11 @@ export function App() {
   // Each thread keeps its own unsent text and files; a blank thread keeps one per place.
   const draftKey = session?.threadId ?? blankKey ?? 'new:';
   const hasComposerDraft = useHasDraft(draftKey);
+  const pinnedTask = usePinnedTask(draftKey);
+  const pendingTaskLinkRef = useRef<{
+    key: string;
+    task: NonNullable<typeof pinnedTask>;
+  } | null>(null);
 
   const attachments = useAttachments(draftKey);
   const drop = useFileDrop(attachments.add);
@@ -1505,6 +1515,19 @@ export function App() {
       adoptTabs(started.key, threadId);
       adoptPanes(started.key, threadId);
       adoptMarks(started.key, threadId);
+
+      const pendingTask = pendingTaskLinkRef.current;
+
+      if (pendingTask && pendingTask.key === started.key) {
+        pendingTaskLinkRef.current = null;
+        void host
+          .linkThreadTask(threadId, {
+            source: pendingTask.task.source,
+            ref: pendingTask.task.id,
+            ...(pendingTask.task.key ? {key: pendingTask.task.key} : {}),
+          })
+          .catch(() => {});
+      }
     }
     // Once per thread shown; the tabs are read as they are then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -4170,9 +4193,24 @@ export function App() {
         onRestored={clearRestored}
         onComposingChange={openBotOf ? undefined : setThreadComposing}
         attachments={attachments}
-        onSend={(text, files, typed) =>
-          void send(withComments(text), files, undefined, undefined, typed)
-        }
+        onSend={(text, files, typed) => {
+          const base = withComments(text);
+
+          if (pinnedTask && !session.threadId) {
+            const outgoing = formatPinnedTaskMessage(pinnedTask, base);
+
+            if (blankKey) {
+              pendingTaskLinkRef.current = {key: blankKey, task: pinnedTask};
+            }
+
+            clearPinnedTask(draftKey);
+            void send(outgoing, files, undefined, undefined, typed);
+
+            return;
+          }
+
+          void send(base, files, undefined, undefined, typed);
+        }}
         // A blank thread has no turn to wait for, so only a real one queues.
         onQueue={
           session.threadId
@@ -4189,13 +4227,24 @@ export function App() {
         }
         onBtw={session.threadId ? askBtw : undefined}
         tray={
-          threadComments && (
-            <ThreadCommentsContext.Provider value={threadComments}>
-              <CommentsTray />
-            </ThreadCommentsContext.Provider>
+          (pinnedTask || threadComments) && (
+            <>
+              {pinnedTask && !session.threadId && (
+                <TaskDraftPin
+                  task={pinnedTask}
+                  onRemove={() => clearPinnedTask(draftKey)}
+                />
+              )}
+              {threadComments && (
+                <ThreadCommentsContext.Provider value={threadComments}>
+                  <CommentsTray />
+                </ThreadCommentsContext.Provider>
+              )}
+            </>
           )
         }
         comments={pendingComments}
+        pinned={Boolean(pinnedTask && !session.threadId)}
         onStop={stop}
         left={
           openBotOf ? undefined : (
@@ -7526,6 +7575,22 @@ export function App() {
                   onSettingsProvider={setSettingsProvider}
                   todos={todos}
                   todoProjects={listedWorkspace.projects}
+                  onStartTaskDraftThread={async (task, targetProjectId) => {
+                    const nextPlacement =
+                      workspace.local === false ? 'cloud' : placement;
+
+                    const targetDraftKey = newThreadKey(
+                      targetProjectId,
+                      null,
+                      nextPlacement,
+                      null,
+                      undefined,
+                    );
+
+                    setPinnedTask(targetDraftKey, task);
+                    dispatch({type: 'to-thread'});
+                    await host.newThread(targetProjectId, null, nextPlacement);
+                  }}
                   mods={mods}
                   onAskLoopMod={askLoopAboutMod}
                   modPage={
@@ -8341,11 +8406,23 @@ export function App() {
                               todos.selectTask(null, false);
                             }}
                             onRunInLoop={async projectId => {
-                              await todos.runInLoop(
-                                selectedTodo.id,
-                                projectId ??
-                                  project?.id ??
-                                  listedWorkspace.projects[0]?.id,
+                              const nextPlacement =
+                                workspace.local === false ? 'cloud' : placement;
+
+                              const targetDraftKey = newThreadKey(
+                                projectId,
+                                null,
+                                nextPlacement,
+                                null,
+                                undefined,
+                              );
+
+                              setPinnedTask(targetDraftKey, selectedTodo);
+                              dispatch({type: 'to-thread'});
+                              await host.newThread(
+                                projectId,
+                                null,
+                                nextPlacement,
                               );
                             }}
                             onMoveThread={async projectId => {

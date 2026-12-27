@@ -11,6 +11,7 @@ import type {
   ModArtifactContribution,
   ModPanelContribution,
 } from '@n8n-werk/protocol/host-api/mods';
+import type {TodoItem} from '@n8n-werk/protocol/host-api/todos';
 import type {
   AppSettings,
   Project,
@@ -154,6 +155,7 @@ interface Props {
   onSettingsProvider(id: string | null): void;
   todos: TodosState;
   todoProjects: Project[];
+  onStartTaskDraftThread(task: TodoItem, projectId: string): Promise<void>;
   mods: ModsState;
   onAskLoopMod(prompt: string): void;
   modPage?: {modId: string; pageId: string; title: string} | null;
@@ -302,6 +304,7 @@ export function MainPage(props: Props): ReactNode {
             defaultProjectId={
               props.project?.id ?? props.todoProjects[0]?.id ?? null
             }
+            onStartDraftThread={props.onStartTaskDraftThread}
             onOpenThread={nav.openThread}
             onOpenMcpSettings={() => nav.openSettings('mcp')}
           />

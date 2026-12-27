@@ -15,11 +15,8 @@ import type {
 import {asRecord, asString, parseJsonLoose} from '../mcp-results';
 
 export {asRecord, asString, parseJsonLoose};
-import {
-  LINEAR_DEFAULT_STATUSES,
-  NOTION_DEFAULT_STATUSES,
-  PLAIN_DEFAULT_STATUSES,
-} from './capabilities';
+import {LINEAR_DEFAULT_STATUSES, PLAIN_DEFAULT_STATUSES} from './capabilities';
+import {notionAdapter} from './notion';
 
 const execFileAsync = promisify(execFile);
 
@@ -38,6 +35,8 @@ export interface RemoteTodoRecord {
   labels?: string[];
   statusOptions?: TodoStatusOption[];
   sourceMeta?: TodoSourceMeta;
+  /** The property status is read from and written to, where the source names one (Notion). */
+  statusProperty?: {name: string; checkbox: boolean};
   updatedAt: number;
 }
 
@@ -46,7 +45,7 @@ export interface ParsedTaskRef {
   key?: string;
 }
 
-interface AdapterSyncResult {
+export interface AdapterSyncResult {
   items: RemoteTodoRecord[];
   connectionState: TodoConnectionState;
   error?: string;
@@ -137,7 +136,7 @@ export function extractArray(parsed: unknown, keys: string[]): unknown[] {
   return [];
 }
 
-function pickTool(
+export function pickTool(
   mcp: McpService,
   serverName: string,
   candidates: readonly string[],
@@ -551,81 +550,6 @@ const todoistAdapter: TodoAdapter = {
     return res.ok
       ? {ok: true}
       : {ok: false, error: res.error ?? 'Failed to post Todoist comment.'};
-  },
-};
-
-const notionAdapter: TodoAdapter = {
-  id: 'notion',
-  connectionState: mcp => mcpConnectionState(mcp, 'notion'),
-  async sync(mcp, config) {
-    const server = config.mcpServer ?? 'notion';
-    const res = await mcp.callToolRaw(server, 'notion-search', {
-      query:
-        config.scope && config.scope !== 'assigned-to-me'
-          ? config.scope
-          : 'task',
-      query_type: 'internal',
-    });
-
-    if (!res.ok) {
-      return {
-        items: [],
-        connectionState: res.needsAuth ? 'needs-auth' : 'error',
-        error: res.error,
-      };
-    }
-
-    const parsed = parseJsonLoose(res.text, res.structuredContent);
-    const rows = extractArray(parsed, ['results', 'pages', 'items']);
-    const now = Date.now();
-    const items: RemoteTodoRecord[] = [];
-
-    for (const row of rows.slice(0, 30)) {
-      const r = asRecord(row);
-      if (!r) continue;
-      const externalId = asString(r.id);
-      const title = asString(r.title);
-      if (!externalId || !title) continue;
-
-      items.push({
-        externalId,
-        url: asString(r.url),
-        title,
-        notes: asString(r.highlight),
-        remoteStatus: NOTION_DEFAULT_STATUSES[0],
-        completed: false,
-        statusOptions: NOTION_DEFAULT_STATUSES,
-        updatedAt: now,
-      });
-    }
-
-    return {items, connectionState: 'connected'};
-  },
-  async update(mcp, config, item, patch) {
-    if (!patch.statusId && patch.completed === undefined) return;
-    const server = config.mcpServer ?? 'notion';
-    const opt = patch.statusId
-      ? NOTION_DEFAULT_STATUSES.find(s => s.id === patch.statusId)
-      : patch.completed
-        ? NOTION_DEFAULT_STATUSES[2]
-        : NOTION_DEFAULT_STATUSES[0];
-
-    if (!opt) return;
-
-    const res = await mcp.callToolRaw(server, 'notion-update-page', {
-      data: {
-        page_id: item.externalId,
-        command: 'update_properties',
-        properties: {Status: opt.label},
-      },
-    });
-
-    if (!res.ok) throw new Error(res.error ?? 'Failed to update Notion page.');
-
-    return {
-      remoteStatus: opt,
-      completed: opt.type === 'completed',
-    };
   },
 };
 

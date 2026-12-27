@@ -228,7 +228,20 @@ export default {
 
     const sidebar = () => {
       const waiting = pending().filter(m => inScope(m, mine()));
-      const count = c => waiting.filter(m => channelOf(m) === c).length;
+      // Unread plain messages count beside requests still waiting, per channel.
+      const fresh = messages.filter(
+        m =>
+          m.unread &&
+          !m.archived &&
+          m.status === 'delivered' &&
+          inScope(m, mine()),
+      );
+
+      const count = c =>
+        waiting.filter(m => channelOf(m) === c).length +
+        fresh.filter(m => channelOf(m) === c).length;
+
+      const total = waiting.length + fresh.length;
       const shown = shownChannels();
       const item = c => ({
         id: `c-${c}`,
@@ -244,7 +257,7 @@ export default {
         id: 'all',
         label: 'All channels',
         icon: 'inbox',
-        ...(waiting.length && {badge: waiting.length}),
+        ...(total && {badge: total}),
         active: selected === null,
         rpcMethod: 'channel',
         rpcPayload: {channel: null},
@@ -271,7 +284,7 @@ export default {
         m =>
           m.unread &&
           !m.archived &&
-          m.status !== 'pending' &&
+          m.status === 'delivered' &&
           inScope(m, mine()),
       ).length;
 
@@ -982,12 +995,13 @@ export default {
       leftSidebar: {mode: 'nav', nav: sidebar()},
       render: async () => {
         const allowed = mine();
-        // Showing the page marks what it lists as read.
+        // Opening one channel marks its messages read; "All channels" leaves the per-channel counts standing.
         const seen = messages.filter(
           m =>
             m.unread &&
             inScope(m, allowed) &&
-            (selected === null || channelOf(m) === selected),
+            selected !== null &&
+            channelOf(m) === selected,
         );
 
         if (seen.length) {

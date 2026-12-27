@@ -747,7 +747,7 @@ await test('a group holds sub-channels: one sidebar section, and a group name co
         'Orders desk',
         [
           ['approvals', 1],
-          ['orders', 0],
+          ['orders', 1],
           ['other', 0],
         ],
       ],

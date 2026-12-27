@@ -3,8 +3,7 @@ import {workspaceName} from '@n8n-werk/protocol/host-api/project-name';
 import type {Source, SourceKind} from '@n8n-werk/protocol/host-api/types';
 import {useEffect, useState} from 'react';
 
-import {local} from '@/lib/host';
-
+import {local, serverFolders} from '../../lib/host';
 import type {WslDistroOption} from './wsl-picker-pure';
 
 export type {WslDistroOption};
@@ -13,7 +12,7 @@ interface AddableKind {
   key?: string;
   kind: SourceKind;
   label: string;
-  /** Returns nothing when the user cancels. Absent for repos, which are typed in as a URL instead. */
+  /** Returns nothing when the user cancels. Absent for repos and server folders, which are typed in instead. */
   pick?: () => Promise<SourceInput[]>;
 }
 
@@ -56,6 +55,38 @@ export function useWslDistros(): WslDistroOption[] {
   return distros;
 }
 
+/** A folder source from a path typed for a self-hosted server: absolute, or relative to its folder root. */
+export function serverFolderInput(text: string): SourceInput | null {
+  const trimmed = text.trim();
+  if (!trimmed || /[\0\r\n]/.test(trimmed)) return null;
+  const root = serverFolders();
+  if (!root) return null;
+
+  const isAbs =
+    trimmed.startsWith('/') ||
+    /^[a-zA-Z]:[\\/]/.test(trimmed) ||
+    trimmed.startsWith('\\\\');
+
+  if (isAbs) {
+    const cleaned = /^[a-zA-Z]:[\\/]+$/.test(trimmed)
+      ? trimmed.slice(0, 3)
+      : trimmed === '/'
+        ? '/'
+        : trimmed.replace(/[\\/]+$/, '');
+
+    return {kind: 'folder', path: cleaned};
+  }
+
+  const path = trimmed.replace(/[\\/]+$/, '');
+  if (!path) return null;
+  const sep = root.includes('\\') && !root.includes('/') ? '\\' : '/';
+
+  return {
+    kind: 'folder',
+    path: `${root.replace(/[\\/]+$/, '')}${sep}${path}`,
+  };
+}
+
 /** A repo source from a typed URL (https or ssh), or null when it doesn't look like one. */
 export function repoInput(text: string): SourceInput | null {
   const url = text.trim();
@@ -73,7 +104,11 @@ export function addableKinds(
 ): AddableKind[] {
   const repo: AddableKind = {kind: 'repo', label: 'Git repository…'};
   const api = local();
-  if (!api) return [repo];
+
+  if (!api)
+    return serverFolders()
+      ? [{kind: 'folder', label: 'Folder on the server…'}, repo]
+      : [repo];
 
   return [
     {

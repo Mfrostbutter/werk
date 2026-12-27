@@ -19,6 +19,17 @@ export function operatorMode(
   );
 }
 
+/** The active profile's rail shortcuts; none with the feature off or no profile. */
+export function profileLinks(
+  settings: Parameters<typeof operatorMode>[0],
+): NonNullable<Profile['links']> {
+  if (!settings?.featureFlags.profiles) return [];
+
+  return (
+    settings.profiles.find(p => p.id === settings.activeProfileId)?.links ?? []
+  );
+}
+
 /** The operator profile in use when it gives the person a memory of their own; undefined for any other. */
 export function operatorMemoryProfile(
   settings: Parameters<typeof operatorMode>[0],

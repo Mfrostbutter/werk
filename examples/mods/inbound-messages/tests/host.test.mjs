@@ -68,6 +68,7 @@ const ctx = {
     notify: n => notices.push(n),
     setStatusPill: (id, p) => pills.set(id, p),
     setRailSidebar: (id, nav) => (ctx.nav = nav),
+    setRailBadge: (id, badge) => (ctx.railBadge = badge),
     setComposerBanner: () => {},
     registerRailPage: p => (ctx.page = p),
     openRailPage: () => {},

@@ -88,6 +88,7 @@ const LOCAL_ONLY_INVOKES = [
   'listAgentSessions',
   'searchAgentSessions',
   'revealAgentSessionFile',
+  'openProfileLink',
   'readAgentSessionTranscript',
   'importAgentSession',
   'watchFiles',

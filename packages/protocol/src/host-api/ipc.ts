@@ -1719,6 +1719,8 @@ export const invokes = {
   ),
   /** Shows a session's JSONL file in the file manager. */
   revealAgentSessionFile: returns()(z.tuple([z.string().min(1).max(4096)])),
+  /** Opens one of the active profile's links, by id: a web address in the browser, a folder in the file manager. */
+  openProfileLink: returns()(z.tuple([z.string().min(1).max(60)])),
   /** A session's conversation, for reading it in the app; capped for a huge session. */
   readAgentSessionTranscript: returns<AgentSessionTranscript>()(
     z.tuple([z.string().min(1).max(4096), AgentSessionAgent]),

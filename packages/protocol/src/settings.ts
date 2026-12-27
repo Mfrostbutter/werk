@@ -349,6 +349,30 @@ export const ProfileMemory = z.strictObject({
 });
 export type ProfileMemory = z.infer<typeof ProfileMemory>;
 
+const MAX_PROFILE_LINKS = 8;
+
+/** A shortcut on the rail for a profile: a web address, or a folder as an absolute path. */
+export const ProfileLink = z.strictObject({
+  id: z.string().min(1).max(60),
+  label: z.string().trim().min(1).max(40),
+  /** A Lucide icon name; a link icon when absent. */
+  icon: z.string().min(1).max(60).optional(),
+  target: z
+    .string()
+    .trim()
+    .min(1)
+    .max(2000)
+    .refine(
+      t =>
+        /^https?:\/\/\S+$/i.test(t) ||
+        t.startsWith('/') ||
+        /^[A-Za-z]:[\\/]/.test(t) ||
+        t.startsWith('\\\\'),
+      {message: 'A link is an http(s) address or an absolute folder path.'},
+    ),
+});
+export type ProfileLink = z.infer<typeof ProfileLink>;
+
 /** A role the user works under: what ordinary chats get while it is the active one. */
 export const Profile = z
   .strictObject({
@@ -406,6 +430,14 @@ export const Profile = z
     models: z.array(FavoriteModel).min(1).max(MAX_PROFILE_MODELS).optional(),
     /** The `modelId` of the entry a new chat starts on; the first entry when absent. */
     defaultModel: z.string().min(1).max(200).optional(),
+    /** Shortcuts shown on the rail while this profile is active, e.g. the role's shared folder and business systems. */
+    links: z
+      .array(ProfileLink)
+      .max(MAX_PROFILE_LINKS)
+      .refine(l => new Set(l.map(x => x.id)).size === l.length, {
+        message: 'Link ids must be unique.',
+      })
+      .optional(),
   })
   .refine(
     p =>

@@ -113,6 +113,7 @@ import {
   cleanPanel,
   cleanRailHeaderActions,
   cleanRailNav,
+  cleanRailBadge,
   cleanRailPage,
   cleanStatusPill,
   cleanThreadBadge,
@@ -314,6 +315,7 @@ interface ActiveMod {
   railPages: Map<string, ModRailPageDef>;
   artifacts: Map<string, ModArtifactDef>;
   railSidebars: Map<string, ModRailNav>;
+  railBadges: Map<string, string | number>;
   railHeaderActions: Map<string, ModRailHeaderAction[]>;
   railThreads: Map<string, {threadId: string}>;
   commands: Map<string, ModCommandDef>;
@@ -2741,7 +2743,7 @@ export class ModManager {
           modName,
           title: page.title,
           icon: resolveModIcon(folderPath, page.icon),
-          badge: page.badge,
+          badge: active.railBadges.get(page.id) ?? page.badge,
           order: page.order,
           mode: page.render ? 'view' : 'html',
           ...(leftSidebar ? {leftSidebar} : {}),
@@ -4399,6 +4401,21 @@ export class ModManager {
           active.railSidebars.set(cleanId, cleanRailNav(nav));
           notifyUi();
         },
+        setRailBadge: (pageId, badge) => {
+          requirePerm('ui.slots');
+          const cleanId = modUiId(pageId, 'pageId');
+          const clean = cleanRailBadge(badge);
+
+          if (clean === undefined) {
+            if (active.railBadges.delete(cleanId)) notifyUi();
+
+            return;
+          }
+
+          if (active.railBadges.get(cleanId) === clean) return;
+          active.railBadges.set(cleanId, clean);
+          notifyUi();
+        },
         setRailHeaderActions: (pageId, actions) => {
           requirePerm('ui.slots');
           const cleanId = modUiId(pageId, 'pageId');
@@ -5311,6 +5328,7 @@ export class ModManager {
         railPages: new Map(),
         artifacts: new Map(),
         railSidebars: new Map(),
+        railBadges: new Map(),
         railHeaderActions: new Map(),
         railThreads: new Map(),
         commands: new Map(),

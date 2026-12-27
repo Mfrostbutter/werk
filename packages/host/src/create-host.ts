@@ -29,6 +29,7 @@ import {mcpHandlers} from './handlers/mcp-handlers';
 import {memoryHandlers} from './handlers/memory-handlers';
 import {modHandlers} from './handlers/mod-handlers';
 import {portsHandlers} from './handlers/ports-handlers';
+import {profileLinkHandlers} from './handlers/profile-link-handlers';
 import {scratchpadHandlers} from './handlers/scratchpad-handlers';
 import {scriptsHandlers} from './handlers/scripts-handlers';
 import {settingsHandlers} from './handlers/settings-handlers';
@@ -168,6 +169,7 @@ function hostHandlers(ctx: AppContext) {
     ...portsHandlers(ctx),
     ...scriptsHandlers(ctx),
     ...agentSessionsHandlers(ctx),
+    ...profileLinkHandlers(ctx),
     ...commitMessageHandlers(ctx),
     ...terminalHandlers(ctx),
     ...voiceHandlers(ctx),

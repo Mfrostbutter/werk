@@ -3,6 +3,7 @@ import {useEffect, useRef, useState} from 'react';
 
 import {THREADS_PAGE} from '@/features/command-palette/app-commands';
 import type {PaletteHandle} from '@/features/command-palette/command-palette';
+import {dismissFocusedPopup} from '@/lib/focus';
 import {useLatest} from '@/lib/hooks';
 import {IS_MAC} from '@/lib/platform';
 import {type ShortcutId, isShortcut} from '@/lib/shortcuts';
@@ -121,6 +122,7 @@ export function useAppShortcuts({
     if (!isShortcut('toggle-terminal', e)) return;
     e.preventDefault();
     e.stopPropagation();
+    dismissFocusedPopup();
     onToggleTerminal();
   });
 
@@ -140,6 +142,7 @@ export function useAppShortcuts({
     () =>
       local?.onNewKey(() => {
         if (captureWindowShortcut('n')) return;
+        dismissFocusedPopup();
         palette.current?.close();
         setQuickOpen(false);
         newKey.current();
@@ -151,6 +154,7 @@ export function useAppShortcuts({
     () =>
       local?.onNewTabKey(() => {
         if (captureWindowShortcut('t')) return;
+        dismissFocusedPopup();
         palette.current?.close();
         setQuickOpen(false);
         newTabKey.current();
@@ -163,6 +167,7 @@ export function useAppShortcuts({
     () =>
       local?.onSettingsKey(() => {
         if (captureWindowShortcut(',')) return;
+        dismissFocusedPopup();
         palette.current?.close();
         setQuickOpen(false);
         settingsKey.current();
@@ -174,6 +179,7 @@ export function useAppShortcuts({
     if (!isShortcut('settings', e)) return;
     e.preventDefault();
     e.stopPropagation();
+    dismissFocusedPopup();
     palette.current?.close();
     setQuickOpen(false);
     settingsKey.current();
@@ -193,6 +199,7 @@ export function useAppShortcuts({
     if (e.altKey && (e.target as Element | null)?.closest?.('.xterm')) return;
     e.preventDefault();
     e.stopPropagation();
+    dismissFocusedPopup();
     action.current();
   }, !local);
 
@@ -203,6 +210,7 @@ export function useAppShortcuts({
     () =>
       local?.onTabKey(action => {
         if (isShortcutsCaptureActive()) return;
+        dismissFocusedPopup();
         palette.current?.close();
         setQuickOpen(false);
         if (action.kind === 'cycle') cycleTab.current(action.step);
@@ -216,6 +224,7 @@ export function useAppShortcuts({
     if (!action) return;
     e.preventDefault();
     e.stopPropagation();
+    dismissFocusedPopup();
     palette.current?.close();
     setQuickOpen(false);
     if (action.kind === 'cycle') cycleTab.current(action.step);
@@ -237,6 +246,7 @@ export function useAppShortcuts({
     if (!isShortcut('new-browser', e)) return;
     e.preventDefault();
     e.stopPropagation();
+    dismissFocusedPopup();
     palette.current?.close();
     setQuickOpen(false);
     onNewBrowserKey();
@@ -257,6 +267,7 @@ export function useAppShortcuts({
       return;
     e.preventDefault();
     e.stopPropagation();
+    dismissFocusedPopup();
     onSplitKey(edge);
   });
 
@@ -278,6 +289,7 @@ export function useAppShortcuts({
       return;
     e.preventDefault();
     e.stopPropagation();
+    dismissFocusedPopup();
     palette.current?.close();
     setQuickOpen(false);
     onNewSubThreadKey();
@@ -316,6 +328,7 @@ export function useAppShortcuts({
     if (!isShortcut('next-needy', e)) return;
     e.preventDefault();
     e.stopPropagation();
+    dismissFocusedPopup();
     palette.current?.close();
     setQuickOpen(false);
     onNextNeedy();

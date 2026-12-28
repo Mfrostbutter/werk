@@ -1568,13 +1568,11 @@ export const invokes = {
   updateCheck: returns<UpdateState>()(none),
   /**
    * Restarts into a downloaded update: at once, or (`idle`) as soon as no agent is working. Agents cut off by a
-   * restart continue in the new version. The number is how many queued messages the clicked button said would be lost:
-   * with more than that, `now` waits as `idle` does, so the windows can say so first.
+   * restart continue in the new version, and queued messages stay queued.
    */
   updateInstall: returns()(
     z.tuple([
       z.enum(['now', 'idle']).optional(),
-      z.number().optional(),
       z.enum(['navbar', 'notice', 'settings']).optional(),
     ]),
   ),
@@ -2097,7 +2095,7 @@ export interface RunningWork {
   agents: {threadId: string; title: string; waiting: boolean}[];
   /** Commands agents left running in the background. */
   commands: number;
-  /** Messages waiting for their turn; they're only in memory. */
+  /** Messages waiting for their turn. */
   queued: number;
 }
 

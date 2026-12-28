@@ -7723,7 +7723,7 @@ export function App() {
                   opening={opening}
                   hasEarlierEvents={hasEarlierEvents}
                   loadingEarlierEvents={loadingEarlierEvents}
-                  onLoadEarlierEvents={() => void loadEarlierEvents()}
+                  onLoadEarlierEvents={loadEarlierEvents}
                   readOnly={readOnlyLocal}
                   transcriptStore={transcriptStore}
                   hasItems={hasItems}

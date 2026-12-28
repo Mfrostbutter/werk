@@ -31,8 +31,7 @@ import {type SecretAsk, saveSecrets} from './secrets';
 import {ServerDialog, type ServerEntry} from './server-dialog';
 import {ServerRow, ServerTile} from './server-row';
 import {serverRowActions} from './server-status';
-import {isN8nOnlyClient, signInFileOf, signInNote} from './sign-in-clients';
-import {SignInFileField} from './sign-in-file';
+import {isN8nOnlyClient, signInNote} from './sign-in-clients';
 import {useMcpCatalog} from './use-mcp-catalog';
 import {useMcpView} from './use-mcp-view';
 import {useN8nDiscovery} from './use-n8n-discovery';
@@ -135,7 +134,6 @@ function ServerProposalCard({
         request={request}
         view={view}
         run={run}
-        send={send}
         onAnswer={onAnswer}
       />
     );
@@ -295,13 +293,10 @@ function PendingSave({
     )
     .map(name => secretInfo?.find(s => s.name === name) ?? {name});
 
-  // A server that signs in with a client from the n8n sign-in file waits for the file, then adds and signs in at once.
   const client = info?.client;
-  const needsFile = Boolean(client && !view.clients.includes(client));
 
   const ready =
-    !needsFile &&
-    (!view.canSaveSecrets || asks.every(s => secrets[s.name]?.trim()));
+    !view.canSaveSecrets || asks.every(s => secrets[s.name]?.trim());
 
   const fieldsFor = (entry: McpCatalogEntry) =>
     entry.auth === 'secret'
@@ -355,7 +350,6 @@ function PendingSave({
         request={{type: 'mcp.signIn', name: s.name}}
         view={view}
         run={run}
-        send={send}
         heading={{
           verb: saved.existed ? 'Update' : 'Add',
           name: info?.name ?? s.name,
@@ -425,15 +419,7 @@ function PendingSave({
             Runs on this computer as you, outside the sandbox.
           </p>
         )}
-        {client && (
-          <SignInFileField
-            client={client}
-            file={signInFileOf(view, send)}
-            disabled={busy}
-          />
-        )}
         {client &&
-          !needsFile &&
           (isN8nOnlyClient(client) ? (
             <N8nOnlyNotice client={client} />
           ) : (
@@ -474,7 +460,7 @@ function PendingSave({
             fieldsFor={fieldsFor}
             values={secrets}
             onChange={setSecrets}
-            disabled={busy || needsFile}
+            disabled={busy}
             onConnect={selected =>
               void approve(selected.auth === 'secret' ? selected : undefined)
             }
@@ -538,7 +524,6 @@ function PendingSignIn({
   request,
   view,
   run,
-  send,
   onAnswer,
   heading,
   secretInfo,
@@ -546,7 +531,6 @@ function PendingSignIn({
   request: SignInRequest;
   view: McpView;
   run: (req: McpRequest) => Promise<boolean>;
-  send: (req: McpRequest) => Promise<void>;
   onAnswer: (approved: boolean) => Promise<void>;
   /** Overrides the heading, e.g. "Add" for a server the user just added from the card. */
   heading?: {verb: string; name: string};
@@ -613,9 +597,7 @@ function PendingSignIn({
   const needsSecrets = asks.some(a => missing.includes(a.name));
   const typed = asks.filter(a => secrets[a.name]?.trim());
 
-  // Signs in with a client from the n8n sign-in file, which has to be imported first.
   const client = server?.client;
-  const needsFile = Boolean(client && !view.clients.includes(client));
 
   const signIn = () => {
     if (server?.state === 'authorizing' && server.authorizationUrl) {
@@ -665,25 +647,23 @@ function PendingSignIn({
     ? `${request.name} is no longer set up.`
     : connected
       ? 'The agent is using its tools now.'
-      : needsFile
-        ? 'Choose the n8n sign-in file to sign in.'
-        : authorizing
-          ? 'Finish signing in in your browser…'
-          : needsSecrets
-            ? 'Paste the value below.'
-            : broken && asks.length > 0
-              ? `Couldn't connect. Paste a new ${asks.length === 1 ? 'value' : 'value for any that changed'} and try again, or skip to go on without it.`
-              : server.state === 'error'
-                ? `Couldn't connect. Try again, ${where}, or skip to go on without it.`
-                : failed
-                  ? `Sign-in didn't finish. Try again, or ${where}.`
-                  : server.state === 'needs-auth' || idleNeedsSignIn
-                    ? server.signedIn
-                      ? 'Your sign-in expired. Sign in again and the agent picks up where it left off.'
-                      : `The agent needs ${request.name} for this task and is waiting for you to sign in.`
-                    : server.state === 'idle'
-                      ? `${request.name} isn't connected yet.`
-                      : 'Connecting…';
+      : authorizing
+        ? 'Finish signing in in your browser…'
+        : needsSecrets
+          ? 'Paste the value below.'
+          : broken && asks.length > 0
+            ? `Couldn't connect. Paste a new ${asks.length === 1 ? 'value' : 'value for any that changed'} and try again, or skip to go on without it.`
+            : server.state === 'error'
+              ? `Couldn't connect. Try again, ${where}, or skip to go on without it.`
+              : failed
+                ? `Sign-in didn't finish. Try again, or ${where}.`
+                : server.state === 'needs-auth' || idleNeedsSignIn
+                  ? server.signedIn
+                    ? 'Your sign-in expired. Sign in again and the agent picks up where it left off.'
+                    : `The agent needs ${request.name} for this task and is waiting for you to sign in.`
+                  : server.state === 'idle'
+                    ? `${request.name} isn't connected yet.`
+                    : 'Connecting…';
 
   const verb =
     heading?.verb ??
@@ -705,23 +685,22 @@ function PendingSignIn({
         ? 'sign-in expired'
         : null;
 
-  const primary =
-    !server || needsFile
-      ? null
-      : broken && (needsSecrets || typed.length > 0)
-        ? {
-            label: needsSecrets ? 'Save and connect' : 'Save and try again',
-            run: saveAndConnect,
-          }
-        : broken
-          ? {label: 'Try again', run: retry}
-          : server.state === 'needs-auth' || idleNeedsSignIn
-            ? {label: failed ? 'Try again' : 'Sign in', run: signIn}
-            : server.state === 'idle'
-              ? {label: 'Connect', run: retry}
-              : authorizing
-                ? {label: 'Open it again', run: signIn}
-                : null;
+  const primary = !server
+    ? null
+    : broken && (needsSecrets || typed.length > 0)
+      ? {
+          label: needsSecrets ? 'Save and connect' : 'Save and try again',
+          run: saveAndConnect,
+        }
+      : broken
+        ? {label: 'Try again', run: retry}
+        : server.state === 'needs-auth' || idleNeedsSignIn
+          ? {label: failed ? 'Try again' : 'Sign in', run: signIn}
+          : server.state === 'idle'
+            ? {label: 'Connect', run: retry}
+            : authorizing
+              ? {label: 'Open it again', run: signIn}
+              : null;
 
   const ready = asks.every(
     a => !missing.includes(a.name) || secrets[a.name]?.trim(),
@@ -797,14 +776,7 @@ function PendingSignIn({
             {server.error}
           </pre>
         )}
-        {client && needsFile && (
-          <SignInFileField
-            client={client}
-            file={signInFileOf(view, send)}
-            disabled={busy || starting}
-          />
-        )}
-        {isN8nOnlyClient(client) && !needsFile && !connected && (
+        {isN8nOnlyClient(client) && !connected && (
           <N8nOnlyNotice client={client} />
         )}
         {asks.length > 0 && (

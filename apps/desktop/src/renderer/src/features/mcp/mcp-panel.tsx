@@ -32,8 +32,7 @@ import {saveSecrets} from './secrets';
 import {ServerDialog, type ServerEntry} from './server-dialog';
 import {ServerRow, ServerTile} from './server-row';
 import {serverRowActions} from './server-status';
-import {isN8nOnlyClient, signInFileOf} from './sign-in-clients';
-import {SignInFileField} from './sign-in-file';
+import {isN8nOnlyClient} from './sign-in-clients';
 import {useMcpCatalog} from './use-mcp-catalog';
 import {useMcpView} from './use-mcp-view';
 import {useN8nDiscovery} from './use-n8n-discovery';
@@ -145,7 +144,6 @@ export function McpPanel() {
   const rowActions = (s: McpServerStatus) =>
     serverRowActions(s, run, server => setDialog({server}));
 
-  const signInFile = signInFileOf(view, send);
   const curatedAvailable = available.filter(
     entry => entry.source === 'curated',
   );
@@ -161,18 +159,9 @@ export function McpPanel() {
 
   const connect = async (
     entry: McpCatalogEntry,
-    opts?: {skipClientCheck?: boolean; acknowledgedNotice?: boolean},
+    opts?: {acknowledgedNotice?: boolean},
   ) => {
     setConnectError(null);
-    const missingClient =
-      !opts?.skipClientCheck &&
-      Boolean(entry.client && !signInFile.imported.includes(entry.client));
-
-    if (missingClient) {
-      expand(entry.id);
-
-      return;
-    }
 
     if (
       !opts?.acknowledgedNotice &&
@@ -236,10 +225,6 @@ export function McpPanel() {
   const renderCatalogEntry = (entry: McpCatalogEntry) => {
     const isExpanded = expandedId === entry.id;
     const isPending = pendingId === entry.id;
-    const missingClient = Boolean(
-      entry.client && !signInFile.imported.includes(entry.client),
-    );
-
     const missingSecrets = missingSecretsFor(entry);
 
     let buttonLabel = 'Connect';
@@ -276,23 +261,7 @@ export function McpPanel() {
           </Button>
         </div>
 
-        {isExpanded && missingClient && entry.client && (
-          <div className="ml-11">
-            <SignInFileField
-              client={entry.client}
-              file={{
-                ...signInFile,
-                import: async raw => {
-                  await signInFile.import(raw);
-                  void connect(entry, {skipClientCheck: true});
-                },
-              }}
-              disabled={Boolean(pendingId)}
-            />
-          </div>
-        )}
-
-        {isExpanded && !missingClient && isN8nOnlyClient(entry.client) && (
+        {isExpanded && isN8nOnlyClient(entry.client) && (
           <div className="ml-11">
             <N8nOnlyNotice
               client={entry.client}
@@ -304,7 +273,6 @@ export function McpPanel() {
         )}
 
         {isExpanded &&
-          !missingClient &&
           (missingSecrets.length > 0 || entry.tokenAuth) &&
           view.canSaveSecrets && (
             <div className="ml-11 flex flex-col gap-3 rounded-lg border border-hairline-soft bg-surface-card/60 p-3.5">
@@ -392,7 +360,6 @@ export function McpPanel() {
                       description={entry?.description}
                       actions={rowActions(s)}
                       canSaveSecrets={view.canSaveSecrets}
-                      signInFile={signInFile}
                       className="!py-3"
                     />
                   );
@@ -477,7 +444,6 @@ export function McpPanel() {
             }}
             onSave={entries => save(entries, activeDialog.previousName)}
             secrets={{saved: view.secrets, canSave: view.canSaveSecrets}}
-            signInFile={signInFile}
             taken={servers.map(s => s.name)}
           />
         );

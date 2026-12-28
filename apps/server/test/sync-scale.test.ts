@@ -31,6 +31,10 @@ import {
   type SyncThreadBatch,
   writeSyncBlob,
 } from '@n8n-werk/host';
+import {
+  API_VERSION_HEADER,
+  HOST_API_VERSION,
+} from '@n8n-werk/protocol/host-api/wire';
 
 import {createCloudServer} from '../src/server.ts';
 
@@ -101,7 +105,10 @@ test(
       const port = (srv.http.address() as AddressInfo).port;
       const base = `http://127.0.0.1:${port}`;
       const token = await signInLocal(base, `scale-${Date.now()}@n8n.io`);
-      const auth = {authorization: `Bearer ${token}`};
+      const auth = {
+        authorization: `Bearer ${token}`,
+        [API_VERSION_HEADER]: String(HOST_API_VERSION),
+      };
 
       // 1. Seed a heavy local Postgres database: 1,000 threads (including 3 large ~120 KB threads) + 3 blobs (including a 1.5 MB binary).
       const THREAD_COUNT = 1000;
@@ -583,7 +590,10 @@ test(
       const port = (srv.http.address() as AddressInfo).port;
       const base = `http://127.0.0.1:${port}`;
       const token = await signInLocal(base, `heavy-${Date.now()}@n8n.io`);
-      const auth = {authorization: `Bearer ${token}`};
+      const auth = {
+        authorization: `Bearer ${token}`,
+        [API_VERSION_HEADER]: String(HOST_API_VERSION),
+      };
 
       const meRes = await fetch(`${base}/api/me`, {headers: auth});
       assert.equal(meRes.status, 200);
@@ -910,7 +920,7 @@ const project = (root: string, worktreePath: string) => ({
 
 const metaWith = (p: ReturnType<typeof project>, hostId: string) => ({
   version: 1,
-  collections: {projects: [p]},
+  collections: {workspaces: [p]},
   documents: {},
   logs: {},
   mode: 'merge',
@@ -941,6 +951,7 @@ test(
       const base = `http://127.0.0.1:${(srv.http.address() as AddressInfo).port}`;
       const auth = {
         authorization: `Bearer ${await signInLocal(base, `paths-${Date.now()}@n8n.io`)}`,
+        [API_VERSION_HEADER]: String(HOST_API_VERSION),
       };
 
       const push = async (body: unknown) => {
@@ -961,7 +972,7 @@ test(
         assert.equal(res.status, 200);
         const meta = (await res.json()) as SyncMeta;
 
-        const found = (meta.collections.projects as Project[]).find(
+        const found = (meta.collections.workspaces as Project[]).find(
           p => p.id === 'p1',
         );
 

@@ -17,21 +17,21 @@ import {DOCUMENT_NAMES, LOG_PREFIXES} from './copy-storage';
 import {
   DOC_SYNC_META,
   type DocSyncPair,
+  filterDocSyncMeta,
   followSyncKey,
   isIdArrayField,
   isTombstoned,
   MERGEABLE_COLLECTION_DOCS,
   mergeDocSyncMeta,
   parseDocSyncMeta,
-  filterDocSyncMeta,
   serializeDocSyncMeta,
   shouldTakeIncomingField,
   withDocSyncLock,
 } from './doc-sync-meta';
 import {
-  dedupeProjectSources,
-  mergeProjectRecord,
-  preserveProjectPaths,
+  dedupeWorkspaceSources,
+  mergeWorkspaceRecord,
+  preserveWorkspacePaths,
 } from './host-bindings';
 import type {Storage} from './storage';
 
@@ -1669,10 +1669,35 @@ export async function importSyncMeta(
 
   for (const {kind} of WORKSPACE_COLLECTIONS) {
     if (kind === 'selection') continue;
-    const incoming = (meta.collections[kind] ?? []) as {
+    interface RawSyncRec {
       id: string;
       updatedAt?: unknown;
-    }[];
+      workspaceId?: unknown;
+      projectId?: unknown;
+    }
+    const rawIncoming: RawSyncRec[] = (() => {
+      const primary = (meta.collections[kind] ?? []) as RawSyncRec[];
+      if ((kind as string) !== 'workspaces') return primary;
+      const legacy = (meta.collections['projects'] ?? []) as RawSyncRec[];
+      if (legacy.length === 0) return primary;
+      if (primary.length === 0) return legacy;
+      const seen = new Set(primary.map(r => r.id));
+
+      return [...primary, ...legacy.filter(r => !seen.has(r.id))];
+    })();
+
+    const incoming =
+      kind === 'threads'
+        ? rawIncoming.map(r => {
+            if (r.projectId === undefined) return r;
+            const {projectId, ...rest} = r;
+
+            return {
+              ...rest,
+              workspaceId: r.workspaceId || projectId,
+            };
+          })
+        : rawIncoming;
 
     if (mode === 'replace') {
       const existing = (await target.workspace.load(kind)) as {id: string}[];
@@ -1683,9 +1708,12 @@ export async function importSyncMeta(
         .filter(id => !incomingIds.has(id));
 
       const toPut =
-        kind === 'projects'
+        (kind as string) === 'workspaces' || (kind as string) === 'projects'
           ? incoming.map(r =>
-              preserveProjectPaths(r as never, existingById.get(r.id) as never),
+              preserveWorkspacePaths(
+                r as never,
+                existingById.get(r.id) as never,
+              ),
             )
           : incoming;
 
@@ -1705,9 +1733,21 @@ export async function importSyncMeta(
       }[];
 
       const existingById = new Map(existing.map(r => [r.id, r]));
-      const tombstonesById = new Map(
-        ((await target.tombstones?.(kind)) ?? []).map(t => [t.id, t.deletedAt]),
-      );
+      const tombstonesById = new Map<string, number>();
+
+      for (const t of (await target.tombstones?.(kind)) ?? []) {
+        tombstonesById.set(t.id, t.deletedAt);
+      }
+
+      if ((kind as string) === 'workspaces') {
+        for (const t of (await target.tombstones?.('projects')) ?? []) {
+          const prevDel = tombstonesById.get(t.id);
+
+          if (prevDel === undefined || t.deletedAt > prevDel) {
+            tombstonesById.set(t.id, t.deletedAt);
+          }
+        }
+      }
 
       const toPut: {id: string; updatedAt?: unknown}[] = [];
       const addedIds: string[] = [];
@@ -1726,14 +1766,17 @@ export async function importSyncMeta(
           }
 
           toPut.push(
-            kind === 'projects'
-              ? dedupeProjectSources(rec as never).project
+            (kind as string) === 'workspaces' || (kind as string) === 'projects'
+              ? dedupeWorkspaceSources(rec as never).workspace
               : rec,
           );
 
           addedIds.push(rec.id);
-        } else if (kind === 'projects') {
-          const merged = mergeProjectRecord(rec as never, prev as never, {
+        } else if (
+          (kind as string) === 'workspaces' ||
+          (kind as string) === 'projects'
+        ) {
+          const merged = mergeWorkspaceRecord(rec as never, prev as never, {
             ownPaths: options?.ownPaths,
           });
 

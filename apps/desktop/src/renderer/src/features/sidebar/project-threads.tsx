@@ -25,6 +25,7 @@ import {
   defaultGroup,
   selectedGroup,
 } from '@/features/workspace-groups/state';
+import {useHideClosedThreads} from '@/lib/hide-closed-threads';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {dismissNotice, showNotice} from '@/lib/notify';
@@ -42,6 +43,7 @@ import {
   registerManageWorktrees,
   registerNewWorktree,
 } from './new-worktree-request';
+import {worktreeFinished} from './place-format';
 import {
   CloudSetupPlace,
   type Creating,
@@ -61,6 +63,7 @@ import {
   groupDraftPlace,
   hasProjectCloudGit,
   homePlacement,
+  withoutWorktrees,
 } from './project-places';
 import {ProjectThreadRow} from './project-thread-row';
 import {StatusGroupedTree} from './status-grouped-tree';
@@ -102,6 +105,8 @@ export function ProjectThreads({
   onOpenConflicts,
   onOpenPr,
   onOpenCloudSettings,
+  onClosedChange,
+  onClosedListed,
 }: {
   project: Workspace;
   workspace: AppState;
@@ -124,6 +129,10 @@ export function ProjectThreads({
   onOpenPr?: (target: {place: Place; pr: BranchPr; branch: string}) => void;
   /** Opens Settings → Cloud, where the cloud sandbox is set up. */
   onOpenCloudSettings?: () => void;
+  /** Says which worktrees the shared Closed section took from the folders. */
+  onClosedChange?: (ids: ReadonlySet<string>) => void;
+  /** Says which threads that section shows, top to bottom, as ids joined by newlines. */
+  onClosedListed?: (ids: string) => void;
 }): ReactNode {
   /** Opens the conflicts page for Local (null) or a worktree, when the app offers one. */
   const openConflicts = onOpenConflicts
@@ -193,6 +202,7 @@ export function ProjectThreads({
   // Cloud is behind its feature flag: off, only this computer's places show, whatever side was saved.
   const cloudOn = useFeatureFlag('cloud');
   const projectsOn = useFeatureFlag('projects');
+  const hideClosed = useHideClosedThreads(project.id) && projectsOn;
   const viewingCloud = cloudHome || (cloudOn && side === 'cloud');
 
   // Cloud's state is read from the project's machine, so only when the user is actually viewing Cloud (never wake
@@ -613,9 +623,78 @@ export function ProjectThreads({
     />
   );
 
+  // Which tree a machine's places are drawn with: by issue status (only while connected), by PR status (only on git
+  // placements), else by worktree.
+  const treeFor = (pl: Placement) => {
+    const status = pl === 'local' ? localStatus : cloudStatus;
+    const hasWorktrees = pl === 'local' ? hasLocalWorktrees : hasCloudWorktrees;
+
+    const effective = effectiveThreadGroupBy(groupBy, {
+      isGit: status?.git === true || hasWorktrees,
+      issuesConnected: issues[pl]?.connected === true,
+    });
+
+    if (effective === 'pr') return PrGroupedTree;
+    if (effective === 'status') return StatusGroupedTree;
+
+    return PlaceTree;
+  };
+
+  // A git project on a local host has no Cloud without git; a cloud-only host shows the Cloud tree once it's ready.
+  const cloudReady = project.cloud?.state === 'ready';
+  const cloudView = cloudSidebarView({cloudHome, hasGit, cloudReady});
+
+  // Only the worktree grouping has a Closed section: the others keep their finished worktrees.
+  const sharedClosed =
+    hideClosed &&
+    treeFor(targetPlacement) === PlaceTree &&
+    (targetPlacement === 'local' || cloudView === 'tree');
+
+  const targetStatus = targetPlacement === 'local' ? localStatus : cloudStatus;
+  const targetPrs = targetPlacement === 'local' ? localPrs : cloudPrs;
+
+  const closedKey = sharedClosed
+    ? project.worktrees
+        .filter(
+          w =>
+            (w.placement ?? 'local') === targetPlacement &&
+            !hiddenIds.has(w.id) &&
+            worktreeFinished(
+              w,
+              targetStatus?.worktrees[w.id],
+              targetPrs[w.id],
+              threads.some(t => t.worktreeId === w.id),
+            ) !== null,
+        )
+        .map(w => w.id)
+        .join('\n')
+    : '';
+
+  const closedIds = useMemo(
+    () => new Set(closedKey ? closedKey.split('\n') : []),
+    [closedKey],
+  );
+
+  const folderSections = useMemo(
+    () => withoutWorktrees(sections, closedIds),
+    [sections, closedIds],
+  );
+
+  useEffect(() => {
+    onClosedChange?.(closedIds);
+  }, [closedIds, onClosedChange]);
+
+  const [closedListed, setClosedListed] = useState('');
+  // The section is gone with the option off or another grouping, and lists nothing then.
+  const shownInClosed = sharedClosed ? closedListed : '';
+
+  useEffect(() => {
+    onClosedListed?.(shownInClosed);
+  }, [shownInClosed, onClosedListed]);
+
   const reveal = folders?.reveal;
   const activeThreadId = active ? workspace.activeThreadId : null;
-  const owner = sections.find(section => {
+  const owner = folderSections.find(section => {
     if (activeThreadId)
       return section.visibleThreads.some(
         thread => thread.id === activeThreadId,
@@ -646,11 +725,10 @@ export function ProjectThreads({
         a.kind === 'folder' && Boolean(a.path),
     )?.path ?? null;
 
-  const renderTree = ({
-    group,
-    visibleWorktrees,
-    visibleThreads,
-  }: FolderSection) => {
+  const renderTree = (
+    {group, visibleWorktrees, visibleThreads}: FolderSection,
+    closedOnly = false,
+  ) => {
     const draftPlace = groupDraftPlace(
       activePlace,
       workspace.activeDraftGroupId,
@@ -693,7 +771,7 @@ export function ProjectThreads({
       openConflicts,
       openPr,
       onNewWorktree: placement => setNaming({placement, group}),
-      creating,
+      creating: closedOnly ? [] : creating,
       removing,
       onCreateWorktree: input => createWorktree(input, group),
       onRemoveWorktree: removeWorktree,
@@ -702,23 +780,9 @@ export function ProjectThreads({
       hiddenCount,
       onManageHidden: () => setManaging('hidden'),
       onHideWorktree: id => handleHideWorktrees([id]),
-    };
-
-    // Grouped by issue status (only while connected) or by PR status (only on git placements), else falls back to default.
-    const treeFor = (pl: Placement) => {
-      const status = pl === 'local' ? localStatus : cloudStatus;
-      const hasWorktrees =
-        pl === 'local' ? hasLocalWorktrees : hasCloudWorktrees;
-
-      const effective = effectiveThreadGroupBy(groupBy, {
-        isGit: status?.git === true || hasWorktrees,
-        issuesConnected: issues[pl]?.connected === true,
-      });
-
-      if (effective === 'pr') return PrGroupedTree;
-      if (effective === 'status') return StatusGroupedTree;
-
-      return PlaceTree;
+      projectNames: closedOnly ? projectNames : undefined,
+      onListed: closedOnly ? setClosedListed : undefined,
+      groupOf: closedOnly ? id => groupIds.get(id) ?? 'default' : undefined,
     };
 
     const tree = (pl: Placement) => {
@@ -742,15 +806,14 @@ export function ProjectThreads({
           })}
           renaming={renaming}
           onRenaming={setRenaming}
+          closedOnly={closedOnly}
         />
       );
     };
 
-    // Cloud works on a clone of the project's git repository, so on a local host a project without git has no Cloud.
-    // On a cloud-only host (`cloudHome`), always show the Cloud tree (once ready) or setup row, plus any synced threads
-    // not already listed in Cloud places so the sidebar never renders blank.
-    const cloudReady = project.cloud?.state === 'ready';
-    const cloudView = cloudSidebarView({cloudHome, hasGit, cloudReady});
+    // The shared Closed section lists worktrees only: none of the rows around a machine's places.
+    if (closedOnly) return tree(targetPlacement);
+
     if (targetPlacement === 'local') return tree('local');
 
     let cloudPrimary: ReactNode = null;
@@ -789,22 +852,53 @@ export function ProjectThreads({
     );
   };
 
+  const groupIds = new Map(
+    sections.flatMap(({group, visibleWorktrees}) =>
+      visibleWorktrees.map(w => [w.id, group.id] as const),
+    ),
+  );
+
+  const projectNames = new Map(
+    sections.flatMap(({group, visibleWorktrees}) =>
+      group.id === 'default'
+        ? []
+        : visibleWorktrees.map(w => [w.id, group.name] as const),
+    ),
+  );
+
   return (
     <div className="space-y-1">
       {/* Git work running in a place says so on that place's row. */}
       <WorkspaceIssuesContext.Provider value={issues}>
         <div aria-busy={busy}>
           {projectsOn ? (
-            <ProjectFolders
-              project={project}
-              sections={sections}
-              folders={folders}
-              onNewThread={onNewThread}
-              worktrees
-              canWorktree={canWorktree}
-            >
-              {renderTree}
-            </ProjectFolders>
+            <>
+              <ProjectFolders
+                project={project}
+                sections={folderSections}
+                folders={folders}
+                onNewThread={onNewThread}
+                worktrees
+                canWorktree={canWorktree}
+                after={() =>
+                  sharedClosed && (
+                    // Its rows read like the folders' rows above them.
+                    <div className="project-tree px-1">
+                      {renderTree(
+                        {
+                          group: defaultGroup,
+                          visibleWorktrees: project.worktrees,
+                          visibleThreads: threads,
+                        },
+                        true,
+                      )}
+                    </div>
+                  )
+                }
+              >
+                {section => renderTree(section)}
+              </ProjectFolders>
+            </>
           ) : (
             sections[0] && renderTree(sections[0])
           )}

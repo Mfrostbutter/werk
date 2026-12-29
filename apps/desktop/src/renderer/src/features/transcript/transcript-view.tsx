@@ -51,7 +51,7 @@ import {useReducedMotion, useAccessibility} from '@/lib/accessibility';
 import {parseCommentsMessage} from '@/lib/comments-message';
 import {costLabel, hasSubscriptionCost, totalCost} from '@/lib/cost';
 import {deferred} from '@/lib/deferred';
-import {scrollBehavior, flash} from '@/lib/motion';
+import {flash} from '@/lib/motion';
 import {parsePageCommentsMessage} from '@/lib/page-comments-message';
 import {parsePreviewErrorMessage} from '@/lib/preview-error-message';
 import {parseReviewMessage} from '@/lib/review-message';
@@ -138,6 +138,7 @@ import {useLearned} from './use-learned';
 import {
   didPrepend,
   firstVisibleTurn,
+  FOLLOW_SLACK,
   type FollowEnd,
   KEEP_PLACE_BUFFER,
   type Place,
@@ -723,13 +724,19 @@ export function TranscriptView({
   const lastUser = items.findLast(item => item.kind === 'user')?.id;
   const [restart, setRestart] = useState({threadId, lastUser, seq: 0});
 
-  if (
-    restart.threadId !== threadId ||
-    (restart.lastUser !== undefined &&
-      lastUser !== undefined &&
-      restart.lastUser !== lastUser)
-  ) {
+  const sentNewMessage =
+    restart.threadId === threadId &&
+    restart.lastUser !== undefined &&
+    lastUser !== undefined &&
+    restart.lastUser !== lastUser;
+
+  if (restart.threadId !== threadId || sentNewMessage) {
     setRestart({threadId, lastUser, seq: restart.seq + 1});
+
+    // Sending a message returns to the end of the thread: release earlier pages mounted while reading up.
+    if (sentNewMessage) {
+      setShown(n => (n > TURNS_SHOWN ? TURNS_SHOWN : n));
+    }
   } else if (restart.lastUser !== lastUser) {
     setRestart({...restart, lastUser});
   }
@@ -755,9 +762,9 @@ export function TranscriptView({
     liveAnchor.current = place;
   }, []);
 
-  const onPlaceRestored = useCallback((place: Place) => {
+  const onPlaceRestored = useCallback((place: Place | null) => {
     liveAnchor.current = place;
-    restoredJustNow.current = true;
+    restoredJustNow.current = place !== null;
   }, []);
 
   const [unfollowTick, setUnfollowTick] = useState(0);
@@ -957,6 +964,30 @@ export function TranscriptView({
 
       const el = turnEl(end.current, targetTurn);
       if (!el) return;
+
+      // Only leave `following` if centering the target turn actually lands away from the bottom.
+      const scroller = follow.scroller();
+
+      if (scroller) {
+        const box = el.getBoundingClientRect();
+        const sBox = scroller.getBoundingClientRect();
+        const desiredTop =
+          scroller.scrollTop +
+          (box.top - sBox.top) -
+          (sBox.height - box.height) / 2;
+
+        const maxTop = Math.max(
+          0,
+          scroller.scrollHeight - scroller.clientHeight,
+        );
+
+        const clampedTop = Math.max(0, Math.min(maxTop, desiredTop));
+
+        if (maxTop - clampedTop > FOLLOW_SLACK) {
+          follow.hold();
+        }
+      }
+
       flash(el);
       clearTopicJump(threadId, targetTurn);
       setPendingTurn(null);
@@ -975,6 +1006,7 @@ export function TranscriptView({
     loadingEarlierEvents,
     onLoadEarlierEvents,
     threadId,
+    follow,
   ]);
 
   // Bots this one asked that haven't answered: what they're stuck on goes at the foot of the chat.
@@ -1163,7 +1195,13 @@ export function TranscriptView({
       return;
     }
 
-    if (follow.following()) {
+    const mode = follow.mode();
+
+    if (mode === 'restoring') {
+      return;
+    }
+
+    if (mode === 'following' || mode === 'jumping') {
       liveAnchor.current = null;
 
       if (
@@ -1172,20 +1210,15 @@ export function TranscriptView({
         prepending.current = null;
       }
 
-      if (follow.jumping()) {
+      if (mode === 'jumping') {
         if (prev.threadId === threadId && hidden !== prev.hidden) {
-          scroller.scrollTo({
-            top: scroller.scrollHeight,
-            behavior: scrollBehavior(),
-          });
+          follow.retargetJump();
         }
 
         return;
       }
 
-      const h = scroller.scrollHeight;
-      scroller.scrollTop = h;
-      follow.sync(h);
+      follow.pinToBottom();
 
       return;
     }
@@ -1221,10 +1254,10 @@ export function TranscriptView({
           : null;
 
         if (el && (!prepended || el !== firstTurn)) {
-          scroller.scrollTop +=
-            el.getBoundingClientRect().top - viewTop(scroller) - anchor.offset;
+          follow.scrollBy(
+            el.getBoundingClientRect().top - viewTop(scroller) - anchor.offset,
+          );
 
-          follow.sync();
           liveAnchor.current = firstVisibleTurn(end.current, scroller);
 
           return;
@@ -1236,12 +1269,12 @@ export function TranscriptView({
           const itemEl = scrollItemEl(end.current, anchor.itemKey);
 
           if (itemEl) {
-            scroller.scrollTop +=
+            follow.scrollBy(
               itemEl.getBoundingClientRect().top -
-              viewTop(scroller) -
-              anchor.itemOffset;
+                viewTop(scroller) -
+                anchor.itemOffset,
+            );
 
-            follow.sync();
             liveAnchor.current = firstVisibleTurn(end.current, scroller);
 
             return;
@@ -1254,12 +1287,24 @@ export function TranscriptView({
       const delta = scroller.scrollHeight - prevHeight;
 
       if (delta !== 0) {
-        scroller.scrollTop += delta;
-        follow.sync();
+        follow.scrollBy(delta);
         liveAnchor.current = firstVisibleTurn(end.current, scroller);
       }
     }
-  }, [follow, threadId, hidden, segments.length, items]);
+  }, [
+    follow,
+    threadId,
+    hidden,
+    segments.length,
+    items,
+    running,
+    showLoading,
+    modelStatus,
+    footer,
+    askedOpen.length,
+    startedIds.length,
+    teamWaiting.length,
+  ]);
 
   // A bot's work is never in view while it runs, so there's no place to keep when it folds.
   useKeepReading(
@@ -2071,8 +2116,7 @@ function useKeepReading(
     const top = block.getBoundingClientRect().top;
 
     if (top < scroller.getBoundingClientRect().top) {
-      scroller.scrollTop += first.getBoundingClientRect().top - top;
-      follow.sync();
+      follow.scrollBy(first.getBoundingClientRect().top - top);
       setAnchor(firstVisibleTurn(end.current, scroller));
     }
   }, [end, follow, expanded, threadId, lastWorked, setAnchor]);

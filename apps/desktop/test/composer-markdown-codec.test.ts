@@ -5,6 +5,7 @@ import {
   docToSegments,
   pastedTextToDoc,
   pastedTextToSegments,
+  plainTextToDoc,
   segmentsToDoc,
 } from '../src/renderer/src/features/composer/composer-markdown-codec';
 import {
@@ -12,6 +13,7 @@ import {
   type Segment,
   segmentsToText,
 } from '../src/renderer/src/features/composer/segments';
+import {codeBlockClipboardHtml} from '../src/renderer/src/lib/clipboard';
 
 const IMAGES: ImageRef[] = [
   {key: 'img-1', preview: 'data:image/png;base64,AAA'},
@@ -330,4 +332,97 @@ test('image chip placed inside inline code restores to literal [Image N] using a
   const text = segmentsToText(docToSegments(doc));
   assert.equal(text.includes('WERKCHIP'), false);
   assert.equal(text, 'See `[Image 2]`');
+});
+
+test('plainTextToDoc keeps shell comments and Markdown syntax literal while preserving newlines', () => {
+  const shellSnippet = [
+    '# List all 12 cases',
+    'pnpm --filter @n8n-werk/core exec node --import tsx scripts/script-mode-suite/runner.ts --list',
+    '',
+    '# Run by tier or case id, and save/compare A/B runs',
+    'pnpm --filter @n8n-werk/core exec node --import tsx scripts/script-mode-suite/runner.ts \\',
+    '  --tier all --model gemini-4-neon --label baseline --save /tmp/sm-suite-baseline.json',
+  ].join('\n');
+
+  const doc = plainTextToDoc(shellSnippet);
+  assert.deepEqual(
+    doc.content?.map(b => b.type),
+    ['paragraph', 'paragraph'],
+  );
+
+  assert.equal(segmentsToText(docToSegments(doc)), shellSnippet);
+});
+
+test('plainTextToDoc does not interpret headings, emphasis, lists, quotes, or rules and normalizes CRLF', () => {
+  const raw = [
+    '## Not a heading',
+    '- not a list',
+    '> not a quote',
+    '---',
+    '**not bold** and *not italic* and `not code`',
+    '',
+    '',
+    'after extra blank line',
+  ].join('\r\n');
+
+  const doc = plainTextToDoc(raw);
+  assert.equal(
+    doc.content?.every(b => b.type === 'paragraph'),
+    true,
+  );
+
+  assert.equal(segmentsToText(docToSegments(doc)), raw.replace(/\r\n/g, '\n'));
+});
+
+test('codeBlockClipboardHtml wraps escaped code in pre/code with optional language class', () => {
+  assert.equal(
+    codeBlockClipboardHtml('# List <all> & "run"\npnpm --list', 'bash'),
+    '<pre><code class="language-bash"># List &lt;all&gt; &amp; &quot;run&quot;\npnpm --list</code></pre>',
+  );
+
+  assert.equal(
+    codeBlockClipboardHtml('plain code'),
+    '<pre><code>plain code</code></pre>',
+  );
+});
+
+test('plainTextToDoc round-trips through docToSegments and segmentsToDoc without turning comments into Markdown', () => {
+  const snippet = '# comment\nrun\n\n## not a heading\n- not a list';
+  const doc = plainTextToDoc(snippet);
+  const segs = docToSegments(doc);
+  const restored = segmentsToDoc(segs);
+
+  assert.deepEqual(
+    restored.content?.map(b => b.type),
+    ['paragraph', 'paragraph'],
+  );
+
+  // A second draft save/restore cycle must also stay literal.
+  const restoredAgain = segmentsToDoc(docToSegments(restored));
+  assert.deepEqual(
+    restoredAgain.content?.map(b => b.type),
+    ['paragraph', 'paragraph'],
+  );
+
+  assert.equal(segmentsToText(docToSegments(restoredAgain)), snippet);
+});
+
+test('multiline literal paragraph inside a blockquote prefixes every line with >', () => {
+  const doc = {
+    type: 'doc',
+    content: [
+      {
+        type: 'blockquote',
+        content: plainTextToDoc('first\n# second').content ?? [],
+      },
+    ],
+  };
+
+  const segs = docToSegments(doc);
+  assert.equal(segmentsToText(segs), '> first\n> # second');
+
+  const restored = segmentsToDoc(segs);
+  assert.equal(restored.content?.length, 1);
+  assert.equal(restored.content?.[0]?.type, 'blockquote');
+  assert.equal(restored.content?.[0]?.content?.[0]?.type, 'paragraph');
 });

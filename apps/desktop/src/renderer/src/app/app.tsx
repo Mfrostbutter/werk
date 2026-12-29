@@ -2194,6 +2194,7 @@ export function App() {
     },
     onNextNeedy: () => keys.current.nextNeedy(),
     onPickWorkspace: n => keys.current.pickWorkspace(n),
+    onHistory: direction => navHistoryRef.current?.[direction](),
     onEscapeKey: () => keys.current.escape(),
   });
 

@@ -347,18 +347,33 @@ test('on the web, tabSwitch takes Ctrl+Tab, Cmd+Shift+[ / ] and Cmd+1–9, and l
     tabSwitch(press('[', 'BracketLeft', {metaKey: true}), web(true)),
     null,
   );
+
+  assert.equal(
+    tabSwitch(press(']', 'BracketRight', {metaKey: true}), web(true)),
+    null,
+  );
+
+  assert.equal(
+    tabSwitch(press('ArrowLeft', 'ArrowLeft', {altKey: true}), web(false)),
+    null,
+  );
+
+  assert.equal(
+    tabSwitch(press('ArrowRight', 'ArrowRight', {altKey: true}), web(false)),
+    null,
+  );
 });
 
-test('on a JIS keyboard, Cmd+Shift+[ goes back and Cmd+Shift+] goes forward', () => {
+test('on a JIS keyboard, Cmd+Shift+[ / ] cycles tabs and Cmd+[ / ] navigates history', () => {
   // JIS: the [ key sends code BracketRight, the ] key sends code Backslash.
-  const jis = (key: string, code: string) => ({
+  const jis = (key: string, code: string, shift = true) => ({
     type: 'keyDown',
     key,
     code,
     meta: true,
     control: false,
     alt: false,
-    shift: true,
+    shift,
   });
 
   assert.deepEqual(windowTabKey(jis('{', 'BracketRight'), 'darwin'), {
@@ -369,6 +384,16 @@ test('on a JIS keyboard, Cmd+Shift+[ goes back and Cmd+Shift+] goes forward', ()
   assert.deepEqual(windowTabKey(jis('}', 'Backslash'), 'darwin'), {
     kind: 'cycle',
     step: 1,
+  });
+
+  assert.deepEqual(windowTabKey(jis('[', 'BracketRight', false), 'darwin'), {
+    kind: 'history',
+    direction: 'back',
+  });
+
+  assert.deepEqual(windowTabKey(jis(']', 'Backslash', false), 'darwin'), {
+    kind: 'history',
+    direction: 'forward',
   });
 
   const web = {mac: true, local: false};
@@ -458,6 +483,16 @@ test('labels for tooltips come from the table', () => {
   assert.equal(shortcutLabel('panel-changes', mac), '⌃⇧G');
   assert.equal(shortcutLabel('panel-changes', win), undefined);
   assert.equal(shortcutLabel('next-tab', mac), '⇧⌘]');
+  assert.equal(shortcutLabel('nav-back', mac), '⌘[');
+  assert.equal(shortcutLabel('nav-forward', mac), '⌘]');
+  assert.equal(shortcutLabel('nav-back', win), 'Alt+←');
+  assert.equal(shortcutLabel('nav-forward', win), 'Alt+→');
+  assert.equal(shortcutLabel('nav-back', {mac: true, local: false}), undefined);
+  assert.equal(
+    shortcutLabel('nav-forward', {mac: false, local: false}),
+    undefined,
+  );
+
   assert.equal(shortcutLabel('toggle-terminal', win), 'Ctrl+`');
   assert.equal(shortcutLabel('close-tab', {mac: true, local: false}), '⌥W');
   assert.equal(shortcutLabel('pick-workspace', win, '3'), 'Ctrl+3');

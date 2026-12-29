@@ -81,6 +81,8 @@ export interface KeyChord {
   readonly chars?: readonly string[];
   /** Matches when the key's position (`KeyboardEvent.code`) is one of these: the same physical key on every layout. */
   readonly codes?: readonly string[];
+  /** Characters that must not match via `codes` (e.g. German `+` sits on `BracketRight`, where `Cmd++` zooms in). */
+  readonly excludeChars?: readonly string[];
   /** The key's label when its own name won't do, e.g. `'1–9'`. */
   readonly label?: string;
   /** Matched but never shown: a leniency (Ctrl as well as Cmd), not a way to press it worth listing. */
@@ -355,6 +357,39 @@ const SHORTCUT_DEFS = {
     description: 'Flip between the conversation and a terminal.',
     icon: 'terminal',
     keys: both({mods: ['ctrl'], optional: ['shift'], ...at('Backquote')}),
+  },
+  'nav-back': {
+    category: 'navigation',
+    label: 'Back',
+    description: 'Go back to the thread, tab or page you were on before.',
+    icon: 'arrow-left',
+    keys: ({local}) =>
+      local
+        ? {
+            mac: [{mods: ['meta'], codes: ['BracketLeft'], chars: ['[']}],
+            win: [{mods: ['alt'], ...typed('ArrowLeft')}],
+          }
+        : null,
+  },
+  'nav-forward': {
+    category: 'navigation',
+    label: 'Forward',
+    description: 'Go forward again after going back.',
+    icon: 'arrow-right',
+    keys: ({local}) =>
+      local
+        ? {
+            mac: [
+              {
+                mods: ['meta'],
+                codes: ['BracketRight'],
+                chars: [']'],
+                excludeChars: ['+'],
+              },
+            ],
+            win: [{mods: ['alt'], ...typed('ArrowRight')}],
+          }
+        : null,
   },
 
   // Tabs & Panes
@@ -817,6 +852,8 @@ export function chordMatches(chord: KeyChord, e: KeyPress): boolean {
     } else if (held[mod] && !chord.optional?.includes(mod)) return false;
   }
 
+  if (chord.excludeChars?.includes(e.key)) return false;
+
   return Boolean(
     (e.code && chord.codes?.includes(e.code)) || chord.chars?.includes(e.key),
   );
@@ -835,14 +872,19 @@ export function matchesShortcut(
 }
 
 /**
- * Which tab or workspace a key press switches to: Ctrl+Tab / Ctrl+Shift+Tab and Cmd+Shift+] / [ (Ctrl elsewhere) the
- * next or previous tab, Cmd+1…9 the workspace in the rail. Main takes these on desktop, the page on the web.
+ * Where a key press switches to: Ctrl+Tab / Ctrl+Shift+Tab and Cmd+Shift+] / [ (Ctrl elsewhere) the next or previous
+ * tab, Cmd+1…9 the workspace in the rail, and on desktop Cmd+[ / ] (Alt+Left / Right elsewhere) back or forward
+ * through visit history. Main takes these on desktop, the page on the web.
  */
 export function tabSwitch(e: KeyPress, env: ShortcutEnv): TabKeyAction | null {
-  // Previous before next: on a JIS keyboard the key that types [ sends code BracketRight,
-  // so it would match next-tab by its code before prev-tab by its character.
+  // Previous/back before next/forward: on a JIS keyboard the key that types [ sends code BracketRight,
+  // so it would match next-tab / nav-forward by its code before prev-tab / nav-back by its character.
   if (matchesShortcut('prev-tab', e, env)) return {kind: 'cycle', step: -1};
   if (matchesShortcut('next-tab', e, env)) return {kind: 'cycle', step: 1};
+  if (matchesShortcut('nav-back', e, env))
+    return {kind: 'history', direction: 'back'};
+  if (matchesShortcut('nav-forward', e, env))
+    return {kind: 'history', direction: 'forward'};
   if (
     !matchesShortcut('pick-workspace', e, env) &&
     !matchesShortcut('pick-workspace-9', e, env)

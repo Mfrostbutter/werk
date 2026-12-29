@@ -4479,6 +4479,7 @@ export function App() {
         bot={Boolean(openBotOf)}
         disabled={!ready}
         running={transcript.running}
+        turnStartedAt={transcript.turnStartedAt}
         awaiting={awaitingUser(transcript.items)}
         whileRunning={settings?.messageWhileRunning}
         sending={sending}

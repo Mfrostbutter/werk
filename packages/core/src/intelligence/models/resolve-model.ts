@@ -14,6 +14,7 @@ import {modelHarnessFor} from './harness/registry.ts';
 import {mergeHeaders, providerHeadersFor} from './headers.ts';
 import {isLocalProvider} from './local-providers.ts';
 import {
+  acceptsUnlistedEffort,
   effectiveContextWindow,
   findApiKey,
   markSubscriptionModel,
@@ -62,7 +63,11 @@ export function resolveModel(
     'keyless' in found ? undefined : effectiveConfig.providerId,
   );
 
-  const effort = validEffort(effectiveConfig.reasoning, effectiveConfig.effort);
+  const effort =
+    acceptsUnlistedEffort(effectiveConfig) && effectiveConfig.effort
+      ? effectiveConfig.effort
+      : validEffort(effectiveConfig.reasoning, effectiveConfig.effort);
+
   const rawBaseURL = keys.baseURL || effectiveConfig.baseURL;
   const baseURL =
     isBifrost && rawBaseURL

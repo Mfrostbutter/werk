@@ -335,8 +335,8 @@ test('an operator chat gets no shell, file or code tools and is held to the ask 
     const builder = await names(project.id, thread.id);
     assert.equal(builder.provider.omitBuiltins, undefined);
     assert.equal(builder.provider.omitWorkspace, undefined);
-    assert.ok(builder.offered.includes('run_command'));
-    assert.ok(builder.offered.includes('write_file'));
+    // Script mode: shell and file work goes through run_script.
+    assert.ok(builder.offered.includes('run_script'));
     assert.ok(builder.namespaces.includes('display'));
     assert.ok(builder.offered.includes('spawn_agent'));
     assert.equal(forcedPolicy(ctx, thread.id), undefined);
